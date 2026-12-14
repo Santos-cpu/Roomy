@@ -5198,19 +5198,6 @@ function generarRankingGlobal() {
         let xpProgreso = u.xp % 100;
         let warningBadge = ultimosStrikes[a.nombre] > 0 ? `<span style="font-family: var(--font-pixel); font-size: 0.45em; display: inline-block; background: #ff0055; color: #fff; padding: 3px 6px; border-radius: 2px; vertical-align: middle; margin-left: 4px;">🚨 ${ultimosStrikes[a.nombre]} FALTA${ultimosStrikes[a.nombre]>1?'S':''}</span>` : '';
         let lvlBadge = `<span style="font-family: var(--font-pixel); font-size: 0.48em; display: inline-block; background: #1e2238; color: var(--arcade-yellow); border: 1px solid var(--arcade-yellow); padding: 2px 5px; border-radius: 2px; vertical-align: middle; margin-left: 6px;">LVL ${u.lvl}</span>`;
-
-        // Medallas / Logros desbloqueables según estadísticas reales
-        const medallas = [];
-        if (u.limpiezasATiempo >= 3 && u.strikes === 0) medallas.push({ ico: '🧼', txt: 'Impecable' });
-        if (u.limpiezasATiempo >= 5) medallas.push({ ico: '🔥', txt: 'Constante' });
-        if (u.numBizums >= 2) medallas.push({ ico: '⚡', txt: 'Pagador Exprés' });
-        if (u.numTickets >= 5) medallas.push({ ico: '🧾', txt: 'Tesorero' });
-        if (Math.abs(u.saldo) <= 0.02 && (u.pagado > 0 || u.numBizums > 0)) medallas.push({ ico: '⚖️', txt: 'Al Día' });
-        if (u.lvl >= 3 && u.strikes === 0) medallas.push({ ico: '⭐', txt: 'Veterano' });
-
-        const medallasHTML = medallas.length > 0
-            ? `<div class="medallas-row">${medallas.map(m => `<span class="medalla-badge">${m.ico} ${m.txt}</span>`).join('')}</div>`
-            : '';
         
         html += `
             <div style="background: #090a10; border-radius: 4px; padding: 12px 14px; margin-bottom: 10px; display: flex; align-items: center; border: 2px solid #262b44; border-left: 5px solid ${getColor(a.nombre)};">
@@ -5220,7 +5207,6 @@ function generarRankingGlobal() {
                         <span style="color:${getColor(a.nombre)}">${getAvatar(a.nombre)}</span> ${escapeHtml(a.nombre)} ${lvlBadge} ${warningBadge}
                     </div>
                     <div style="font-size: 0.85em; color: var(--text-muted); line-height: 1.3;">${a.desc}</div>
-                    ${medallasHTML}
                     <div class="xp-bar-container">
                         <div class="xp-bar-fill" style="width: ${xpProgreso}%;"></div>
                     </div>

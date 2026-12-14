@@ -13,7 +13,7 @@
     <!-- Preconexiones y precarga para acelerar la apertura inicial -->
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
-    <link rel="modulepreload" href="app.js?v=231">
+    <link rel="modulepreload" href="app.js?v=232">
 
     <!-- Fuentes Retro cargadas sin bloquear el primer render -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,6 +38,10 @@
             --arcade-red: #ff0055;
             --font-pixel: 'Press Start 2P', monospace;
             --font-body: 'Chakra Petch', sans-serif;
+        }
+
+        html {
+            -webkit-tap-highlight-color: transparent;
         }
 
         body {
@@ -930,35 +934,41 @@
             --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
 
             background-color: #090a0f;
-            background-image:
-                radial-gradient(ellipse at 50% -10%, rgba(160, 175, 205, 0.12) 0%, transparent 55%),
-                radial-gradient(circle at 85% 90%, rgba(120, 130, 160, 0.07) 0%, transparent 50%),
-                linear-gradient(180deg, #0c0e14 0%, #08090d 100%);
-            background-size: 100% 100%;
-            background-attachment: fixed;
+            background-image: none;
             -webkit-font-smoothing: antialiased;
             letter-spacing: -0.01em;
         }
 
+        /* Fondo fijo en capa GPU independiente (evita el lag de background-attachment: fixed al hacer scroll) */
+        body.tema-apple::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background-color: #090a0f;
+            background-image:
+                radial-gradient(ellipse at 50% -10%, rgba(160, 175, 205, 0.12) 0%, transparent 55%),
+                radial-gradient(circle at 85% 90%, rgba(120, 130, 160, 0.07) 0%, transparent 50%),
+                linear-gradient(180deg, #0c0e14 0%, #08090d 100%);
+            transform: translateZ(0);
+        }
+
         body.tema-apple .card,
         body.tema-apple .info-block {
-            background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
-            backdrop-filter: blur(28px) saturate(190%);
-            -webkit-backdrop-filter: blur(28px) saturate(190%);
-            border: 1px solid rgba(255, 255, 255, 0.22);
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.045));
+            border: 1px solid rgba(255, 255, 255, 0.2);
             border-radius: 22px;
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.26);
         }
 
         body.tema-apple .hud-header {
             position: relative;
             z-index: 50;
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
-            backdrop-filter: blur(28px) saturate(190%);
-            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
             border: 1px solid rgba(255, 255, 255, 0.22);
             border-radius: 20px;
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28);
         }
 
         body.tema-apple .hud-stage-label {
@@ -1086,12 +1096,10 @@
         body.tema-apple .tabs,
         body.tema-apple .subtabs-campana {
             background: rgba(255, 255, 255, 0.08);
-            backdrop-filter: blur(26px) saturate(185%);
-            -webkit-backdrop-filter: blur(26px) saturate(185%);
             border: 1px solid rgba(255, 255, 255, 0.2);
             border-radius: 18px;
             padding: 5px;
-            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
         }
 
         body.tema-apple .tab,
@@ -1116,9 +1124,9 @@
         }
 
         body.tema-apple #menuPerfil {
-            background: rgba(14, 17, 28, 0.94) !important;
-            backdrop-filter: blur(36px) saturate(180%);
-            -webkit-backdrop-filter: blur(36px) saturate(180%);
+            background: rgba(14, 17, 28, 0.95) !important;
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
             border: 1px solid rgba(255, 255, 255, 0.26) !important;
             border-radius: 18px !important;
             box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
@@ -1476,7 +1484,7 @@
         }
 
         /* ==========================================================================
-           CHIPS RÁPIDOS COMPRA, BOTÓN WA DEUDAS, TOASTS, CONFETI Y MEDALLAS TOP
+           CHIPS RÁPIDOS COMPRA, BOTÓN WA DEUDAS, TOASTS Y CONFETI
            ========================================================================== */
         .chips-compra-grid {
             display: flex;
@@ -1780,34 +1788,6 @@
                 opacity: 0;
                 transform: translate(var(--cx, 0px), var(--cy, 120px)) rotate(var(--crot, 360deg)) scale(0.4);
             }
-        }
-
-        /* Medallas / Logros en TOP */
-        .medallas-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-            margin-top: 7px;
-        }
-
-        .medalla-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 3px;
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-size: 0.72em;
-            font-weight: 700;
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            color: var(--text-main);
-        }
-
-        body.tema-apple .medalla-badge {
-            border-radius: 999px;
-            padding: 3px 8px;
-            background: rgba(255, 255, 255, 0.09);
-            border: 1px solid rgba(255, 255, 255, 0.18);
         }
 
         /* Barra compacta de presencia (En casa / Fuera / Visita) */
@@ -2526,10 +2506,10 @@
                     </div>
                 </div>
                 <div class="novedades-item">
-                    <span class="novedades-ico">🏆</span>
+                    <span class="novedades-ico">⚡</span>
                     <div class="novedades-txt">
-                        <strong>Medallas en TOP y app más fluida</strong>
-                        Nuevos logros desbloqueables, animaciones al cambiar de pestaña y soporte para el botón atrás del móvil.
+                        <strong>App más fluida y animaciones nuevas</strong>
+                        Transiciones nuevas al cambiar de pestaña, avisos rápidos abajo y soporte para el botón atrás del móvil.
                     </div>
                 </div>
             </div>
@@ -2543,6 +2523,6 @@
     <div id="toastContainer"></div>
 
     <!-- Chart.js se carga bajo demanda desde app.js al abrir Estadísticas -->
-    <script type="module" src="app.js?v=231"></script>
+    <script type="module" src="app.js?v=232"></script>
 </body>
 </html>
