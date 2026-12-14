@@ -420,9 +420,15 @@ window.mostrarModal = function({ titulo, mensaje, tipo = 'alert', valorInput = '
         btnCancel.classList.add('hidden');
         btnConfirm.classList.remove('hidden');
         inputEl.value = valorInput;
-        inputEl.type = titulo.toLowerCase().includes('acceso maestro')
-            ? 'password'
-            : ((titulo.toLowerCase().includes('precio') || titulo.toLowerCase().includes('importe') || titulo.toLowerCase().includes('pin')) ? 'number' : 'text');
+        const esAccesoMaestro = titulo.toLowerCase().includes('acceso maestro');
+        inputEl.classList.toggle('input-pass-mask', esAccesoMaestro);
+        if (esAccesoMaestro) {
+            inputEl.type = 'text';
+            inputEl.setAttribute('autocapitalize', 'sentences');
+        } else {
+            inputEl.removeAttribute('autocapitalize');
+            inputEl.type = (titulo.toLowerCase().includes('precio') || titulo.toLowerCase().includes('importe') || titulo.toLowerCase().includes('pin')) ? 'number' : 'text';
+        }
         
         if (tipo === 'confirm' || tipo === 'prompt') btnCancel.classList.remove('hidden');
         if (tipo === 'prompt') inputEl.classList.remove('hidden');
@@ -1076,6 +1082,8 @@ function renderGestionInquilinos() {
         const esYo = p === nombreUsuario;
         const saldo = ultimosBalances[p] || 0;
         const infoSaldo = Math.abs(saldo) > 0.01 ? `Saldo: ${saldo > 0 ? '+' : ''}${saldo.toFixed(2)}€` : 'Cuentas a 0.00€';
+        const tel = (datosGrupoCache.telefonos && datosGrupoCache.telefonos[p]) ? datosGrupoCache.telefonos[p] : '';
+        const infoTel = tel ? ` · 📞 ${escapeHtml(tel)}` : '';
 
         html += `
             <div class="manual-split-row">
@@ -1083,9 +1091,10 @@ function renderGestionInquilinos() {
                     <span style="color: ${getColor(p)}; font-weight: 700; font-size: 1.05em;">
                         ${getAvatar(p)} ${escapeHtml(p)} ${esYo ? '<small style="color:var(--arcade-yellow);">(Tú)</small>' : ''}
                     </span>
-                    <small style="display: block; color: var(--text-muted); font-size: 0.78em;">${infoSaldo}</small>
+                    <small style="display: block; color: var(--text-muted); font-size: 0.78em;">${infoSaldo}${infoTel}</small>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
+                    <button type="button" class="btn-secundario btn-master-ctrl" title="Teléfono WhatsApp" onclick="editarTelefonoInquilino('${escapeJsAttr(p)}')">📞</button>
                     <button type="button" class="btn-secundario btn-master-ctrl" title="Cambiar nombre" onclick="renombrarInquilinoPiso('${escapeJsAttr(p)}')">✏️</button>
                     <button type="button" class="btn-master-ctrl" style="background: var(--arcade-red); color: #fff;" title="Quitar del piso" onclick="eliminarInquilinoPiso('${escapeJsAttr(p)}')">🗑️</button>
                 </div>
@@ -1127,6 +1136,26 @@ document.getElementById('inputAñadirInquilinoPanel').addEventListener('keydown'
         document.getElementById('btnGuardarNuevoInquilino').click();
     }
 });
+
+window.editarTelefonoInquilino = async function(persona) {
+    const actual = (datosGrupoCache.telefonos && datosGrupoCache.telefonos[persona]) ? datosGrupoCache.telefonos[persona] : '';
+    const nuevoRaw = await window.mostrarPrompt(
+        "📞 Teléfono WhatsApp",
+        `Escribe el número de móvil de ${persona} (Ej: 612345678 o +34612345678).\nDéjalo vacío para borrarlo:`,
+        actual
+    );
+    if (nuevoRaw === null) return;
+    const limpio = nuevoRaw.replace(/[^\d+]/g, '').trim();
+    try {
+        await updateDoc(doc(db, "grupos", idPisoActual), {
+            [`telefonos.${persona}`]: limpio ? limpio : deleteField()
+        });
+        window.playRetroSound('blip');
+        window.mostrarToast(limpio ? `Teléfono de ${persona} guardado` : `Teléfono de ${persona} borrado`, "📞");
+    } catch (e) {
+        await window.mostrarAlerta("Error", "No se pudo guardar el teléfono.");
+    }
+};
 
 window.renombrarInquilinoPiso = async function(nombreViejo) {
     const nuevoNombreRaw = await window.mostrarPrompt("Cambiar Nombre", `Escribe el nuevo nombre para "${nombreViejo}":`, nombreViejo);
@@ -1180,6 +1209,11 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
             nuevosEstadosPresencia[nuevoNombre] = nuevosEstadosPresencia[nombreViejo];
             delete nuevosEstadosPresencia[nombreViejo];
         }
+        const nuevosTelefonos = { ...(datosGrupoCache.telefonos || {}) };
+        if (nuevosTelefonos[nombreViejo]) {
+            nuevosTelefonos[nuevoNombre] = nuevosTelefonos[nombreViejo];
+            delete nuevosTelefonos[nombreViejo];
+        }
 
         const updateGrupoObj = {
             participantes: nuevosParticipantes,
@@ -1187,7 +1221,8 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
             colores: nuevosColores,
             ajustes_faltas: nuevosAjustesFaltas,
             vacaciones_activas: nuevasVacacionesActivas,
-            estados_presencia: nuevosEstadosPresencia
+            estados_presencia: nuevosEstadosPresencia,
+            telefonos: nuevosTelefonos
         };
         if (creadorGrupo === nombreViejo) updateGrupoObj.creador = nuevoNombre;
         operaciones.push({ type: 'update', ref: grupoRef, data: updateGrupoObj });
@@ -2647,7 +2682,16 @@ window.recordarDeudaWhatsapp = function(deudor, acreedor, cantidad) {
     const msg = acreedor === nombreUsuario
         ? `Ey ${deudor}! Recordatorio amistoso de Roomy: me debes ${importeStr}€ de los gastos del piso 💸 Cuando puedas me haces Bizum, ¡gracias!`
         : `Ey ${deudor}! Recordatorio amistoso de Roomy: le debes ${importeStr}€ a ${acreedor} de los gastos del piso 💸`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+
+    const rawTel = (datosGrupoCache.telefonos && datosGrupoCache.telefonos[deudor]) ? String(datosGrupoCache.telefonos[deudor]) : '';
+    let digitos = rawTel.replace(/\D/g, '');
+    // Si es un móvil español de 9 dígitos sin prefijo, añadimos 34 automáticamente
+    if (digitos.length === 9 && /^[6789]/.test(digitos)) {
+        digitos = '34' + digitos;
+    }
+
+    const baseUrl = digitos ? `https://wa.me/${digitos}` : `https://wa.me/`;
+    window.open(`${baseUrl}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
 };
 
 window.registrarBizum = async function(deudor, acreedor, cantidad) {
