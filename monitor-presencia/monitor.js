@@ -7,6 +7,22 @@ const os = require('os');
 const { exec } = require('child_process');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
+const LOG_PATH = path.join(__dirname, 'monitor.log');
+const PID_PATH = path.join(__dirname, 'monitor.pid');
+
+function registrarLog(msg) {
+    console.log(msg);
+    try { fs.appendFileSync(LOG_PATH, msg + '\n', 'utf8'); } catch (e) {}
+}
+
+try { fs.writeFileSync(LOG_PATH, '', 'utf8'); } catch (e) {}
+try { fs.writeFileSync(PID_PATH, String(process.pid), 'utf8'); } catch (e) {}
+process.on('uncaughtException', (err) => {
+    registrarLog(`❌ Error fatal: ${err.stack || err.message}`);
+});
+process.on('unhandledRejection', (err) => {
+    registrarLog(`❌ Promesa rechazada: ${err && err.stack ? err.stack : err}`);
+});
 
 if (!fs.existsSync(CONFIG_PATH)) {
     console.error('❌ No existe config.json.');
@@ -187,19 +203,19 @@ async function cicloComprobacion() {
                 ultimoEstadoEnviado[nombre] = val.estado;
                 ultimoEnvioMs[nombre] = val.actualizado;
             });
-            console.log(`[${new Date().toLocaleTimeString()}] ✅ Sincronizado → ${resumen.join(' | ')}`);
+            registrarLog(`[${new Date().toLocaleTimeString()}] ✅ Sincronizado → ${resumen.join(' | ')}`);
         } catch (err) {
-            console.error(`[${new Date().toLocaleTimeString()}] ❌ Error subiendo a Firestore:`, err.message);
+            registrarLog(`[${new Date().toLocaleTimeString()}] ❌ Error subiendo a Firestore: ${err.message}`);
         }
     } else {
-        console.log(`[${new Date().toLocaleTimeString()}] ⏳ Sin cambios → ${resumen.join(' | ')}`);
+        registrarLog(`[${new Date().toLocaleTimeString()}] ⏳ Sin cambios → ${resumen.join(' | ')}`);
     }
 }
 
 const SOLO_UNA_VEZ = process.argv.includes('--once');
 
-console.log(`🚀 Monitor de presencia Roomy iniciado para el piso "${ID_PISO}"`);
-console.log(`👥 Vigilando a: ${nombres.join(', ')} (cada ${INTERVALO_MS / 1000}s · cortesía ${CORTESIA_MS / 60000} min)\n`);
+registrarLog(`🚀 Monitor de presencia Roomy iniciado para el piso "${ID_PISO}" (PID ${process.pid})`);
+registrarLog(`👥 Vigilando a: ${nombres.join(', ')} (cada ${INTERVALO_MS / 1000}s · cortesía ${CORTESIA_MS / 60000} min)\n`);
 
 if (SOLO_UNA_VEZ) {
     cicloComprobacion().then(() => process.exit(0));

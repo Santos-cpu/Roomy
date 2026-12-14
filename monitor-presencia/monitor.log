@@ -1,0 +1,8 @@
+🚀 Monitor de presencia Roomy iniciado para el piso "piso-9g6gui" (PID 17072)
+👥 Vigilando a: Diego, Sergio (cada 90s · cortesía 12 min)
+
+[18:46:03] ✅ Sincronizado → Diego: ✈️ | Sergio: 🏠
+[18:47:18] ⏳ Sin cambios → Diego: ✈️ | Sergio: 🏠
+[18:47:33] ⏳ Sin cambios → Diego: ✈️ | Sergio: 🏠
+[18:48:47] ❌ Error subiendo a Firestore: fetch failed
+[18:49:01] ⏳ Sin cambios → Diego: ✈️ | Sergio: 🏠

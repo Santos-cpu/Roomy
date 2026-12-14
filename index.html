@@ -13,7 +13,7 @@
     <!-- Preconexiones y precarga para acelerar la apertura inicial -->
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
-    <link rel="modulepreload" href="app.js?v=227">
+    <link rel="modulepreload" href="app.js?v=231">
 
     <!-- Fuentes Retro cargadas sin bloquear el primer render -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1354,14 +1354,35 @@
             100% { opacity: 1; }
         }
 
-        /* 2. Estilo Apple Liquid Glass: láser rojo grabando la pantalla como metal */
+        /* 2. Estilo Apple Liquid Glass: láser rojo grabando la pantalla como metal (100% GPU 60fps) */
         .glass-laser-overlay {
             position: absolute;
-            inset: 0;
+            top: 0;
+            left: 0;
+            right: 0;
             z-index: 40;
             pointer-events: none;
             overflow: hidden;
             border-radius: 22px;
+            contain: layout paint;
+        }
+
+        /* Cortina oscura GPU que se retira justo delante del láser sin tocar backdrop-filter */
+        .glass-laser-curtain {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg, #0b0d14 0%, #090a0f 100%);
+            transform: translate3d(0, 0, 0);
+            will-change: transform;
+        }
+
+        .glass-laser-overlay.running .glass-laser-curtain {
+            animation: glassCurtainWipe 390ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+        }
+
+        @keyframes glassCurtainWipe {
+            0% { transform: translate3d(0, 0, 0); }
+            100% { transform: translate3d(0, 100%, 0); }
         }
 
         .glass-laser-beam {
@@ -1370,75 +1391,88 @@
             right: 0;
             top: 0;
             height: 3px;
-            background: linear-gradient(90deg, transparent 0%, #ff1e38 12%, #ff6b4a 38%, #ffffff 50%, #ff6b4a 62%, #ff1e38 88%, transparent 100%);
-            box-shadow:
-                0 0 10px 2px rgba(255, 40, 60, 0.98),
-                0 0 26px 8px rgba(255, 20, 40, 0.65);
+            background: linear-gradient(90deg, transparent 0%, #ff1e38 10%, #ff6b4a 36%, #ffffff 50%, #ff6b4a 64%, #ff1e38 90%, transparent 100%);
+            opacity: 0;
+            transform: translate3d(0, 0, 0);
             will-change: transform, opacity;
-            animation: glassLaserSweep 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
 
-        /* Estela de calor rojo/naranja recién grabado */
+        .glass-laser-overlay.running .glass-laser-beam {
+            animation: glassLaserSweep 390ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+        }
+
+        /* Halo luminoso + estela de calor rojo/naranja con gradientes puros (sin box-shadow pesado) */
         .glass-laser-beam::before {
             content: '';
             position: absolute;
             left: 0;
             right: 0;
-            bottom: 2px;
-            height: 36px;
-            background: linear-gradient(180deg, transparent 0%, rgba(255, 45, 55, 0.28) 100%);
+            top: -34px;
+            height: 50px;
+            background: linear-gradient(
+                180deg,
+                transparent 0%,
+                rgba(255, 45, 55, 0.22) 55%,
+                rgba(255, 65, 55, 0.55) 70%,
+                rgba(255, 30, 50, 0.35) 80%,
+                transparent 100%
+            );
+            pointer-events: none;
         }
 
         /* Punto focal incandescente que recorre horizontalmente la línea al grabar */
         .glass-laser-beam::after {
             content: '';
             position: absolute;
-            top: -4px;
+            top: -10px;
             left: 0;
-            width: 22px;
-            height: 11px;
+            width: 44px;
+            height: 23px;
             border-radius: 999px;
-            background: radial-gradient(circle, #ffffff 0%, #ffbe55 45%, #ff1e38 80%, transparent 100%);
-            box-shadow: 0 0 14px 4px rgba(255, 110, 60, 0.95), 0 0 22px 6px rgba(255, 25, 45, 0.85);
-            animation: glassLaserZip 95ms linear infinite alternate;
+            background: radial-gradient(
+                ellipse at center,
+                #ffffff 0%,
+                #ffd178 24%,
+                rgba(255, 65, 45, 0.85) 52%,
+                rgba(255, 20, 45, 0) 100%
+            );
+            transform: translate3d(0, 0, 0);
+            will-change: transform;
+        }
+
+        .glass-laser-overlay.running .glass-laser-beam::after {
+            animation: glassLaserZip 170ms ease-in-out infinite alternate;
         }
 
         @keyframes glassLaserZip {
-            0% { transform: translateX(0); }
-            100% { transform: translateX(calc(var(--laser-width, 360px) - 22px)); }
+            0% { transform: translate3d(0, 0, 0); }
+            100% { transform: translate3d(calc(var(--laser-width, 360px) - 44px), 0, 0); }
         }
 
         .glass-laser-spark {
             position: absolute;
-            width: 3px;
-            height: 3px;
+            width: 8px;
+            height: 8px;
             border-radius: 50%;
-            background: #fff3c4;
-            box-shadow: 0 0 6px 2px #ff5e3a, 0 0 10px 3px #ff1e38;
+            background: radial-gradient(circle, #fff8dc 0%, #ff7a3d 42%, rgba(255, 30, 56, 0) 75%);
             opacity: 0;
+            transform: translate3d(0, 0, 0) scale(1);
             will-change: transform, opacity;
-            animation: glassSparkFly 220ms ease-out var(--delay, 0ms) forwards;
+        }
+
+        .glass-laser-overlay.running .glass-laser-spark {
+            animation: glassSparkFly 240ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0ms) forwards;
         }
 
         @keyframes glassSparkFly {
-            0% { opacity: 1; transform: translate(0, 0) scale(1.1); }
-            100% { opacity: 0; transform: translate(var(--sx, 14px), var(--sy, -18px)) scale(0.2); }
+            0% { opacity: 0.95; transform: translate3d(0, 0, 0) scale(1.15); }
+            100% { opacity: 0; transform: translate3d(var(--sx, 14px), var(--sy, -18px), 0) scale(0.25); }
         }
 
         @keyframes glassLaserSweep {
-            0% { transform: translateY(0); opacity: 1; }
-            86% { opacity: 1; }
-            100% { transform: translateY(var(--laser-dist, 420px)); opacity: 0; }
-        }
-
-        .glass-laser-reveal {
-            will-change: clip-path, opacity;
-            animation: glassLaserReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
-        }
-
-        @keyframes glassLaserReveal {
-            0% { clip-path: inset(0 0 100% 0 round 22px); opacity: 0.78; }
-            100% { clip-path: inset(0 0 0% 0 round 22px); opacity: 1; }
+            0% { transform: translate3d(0, 0, 0); opacity: 1; }
+            84% { opacity: 1; }
+            100% { transform: translate3d(0, var(--laser-dist, 420px), 0); opacity: 0; }
         }
 
         /* ==========================================================================
@@ -1540,6 +1574,160 @@
         .roomy-toast.visible {
             opacity: 1;
             transform: translateY(0);
+        }
+
+        /* Modal único de Novedades de Actualización */
+        #modalNovedades {
+            position: fixed;
+            inset: 0;
+            z-index: 9500;
+            background: rgba(5, 7, 13, 0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            box-sizing: border-box;
+        }
+
+        #modalNovedades.hidden {
+            display: none;
+        }
+
+        .novedades-card {
+            width: 100%;
+            max-width: 390px;
+            max-height: 85vh;
+            overflow-y: auto;
+            background: var(--bg-card);
+            border: 3px solid var(--border-highlight);
+            border-radius: 6px;
+            box-shadow: 6px 6px 0 #000;
+            padding: 18px 16px 16px 16px;
+            box-sizing: border-box;
+        }
+
+        .novedades-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 10px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid var(--border-color);
+        }
+
+        .novedades-title {
+            font-family: var(--font-pixel);
+            font-size: 0.82em;
+            color: var(--arcade-yellow);
+            margin: 0;
+        }
+
+        .novedades-close {
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            margin: 0;
+            border-radius: 4px;
+            background: #090a10;
+            color: var(--text-main);
+            border: 2px solid var(--border-color);
+            font-size: 16px;
+            font-weight: 700;
+            box-shadow: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .novedades-intro {
+            margin: 0 0 12px 0;
+            font-size: 0.88em;
+            color: var(--text-muted);
+            line-height: 1.4;
+        }
+
+        .novedades-lista {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            margin-bottom: 16px;
+        }
+
+        .novedades-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            background: #090a10;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 9px 10px;
+        }
+
+        .novedades-ico {
+            font-size: 1.25em;
+            line-height: 1.2;
+            flex-shrink: 0;
+        }
+
+        .novedades-txt {
+            font-size: 0.86em;
+            line-height: 1.38;
+            color: var(--text-main);
+        }
+
+        .novedades-txt strong {
+            color: var(--border-highlight);
+            display: block;
+            margin-bottom: 2px;
+        }
+
+        .novedades-acciones {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        body.tema-apple #modalNovedades {
+            background: rgba(4, 6, 12, 0.65);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+
+        body.tema-apple .novedades-card {
+            background: rgba(18, 22, 34, 0.94);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 24px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+            padding: 20px 18px 18px 18px;
+        }
+
+        body.tema-apple .novedades-header {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        }
+
+        body.tema-apple .novedades-title {
+            font-size: 1.05em;
+            font-weight: 800;
+            color: #fff;
+        }
+
+        body.tema-apple .novedades-close {
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+
+        body.tema-apple .novedades-item {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 14px;
+            padding: 10px 12px;
+        }
+
+        body.tema-apple .novedades-txt strong {
+            color: #fff;
         }
 
         body.tema-apple .roomy-toast {
@@ -1865,14 +2053,17 @@
                     <button type="button" id="btnAñadirArticulo" style="width: 54px; margin-bottom: 0; font-size: 1.2em;">+</button>
                 </div>
                 <div class="chips-compra-grid">
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Papel higiénico')">🧻 Papel higiénico</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Fairy / Lavavajillas')">🫧 Fairy</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Bolsas de basura')">🗑️ Bolsas basura</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Papel Higiénico')">🧻 Papel Higiénico</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Papel cocina')">🧻 Papel cocina</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Fairy')">🫧 Fairy</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Quitagrasas')">✨ Quitagrasas</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Limpiador muebles')">🪵 Limpiador muebles</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Limpiador multiusos')">🧴 Limpiador multiusos</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Friegasuelos')">🧹 Friegasuelos</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Lejía')">🧪 Lejía</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Bolsas basura')">🗑️ Bolsas basura</button>
                     <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Estropajos')">🧽 Estropajos</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Aceite')">🫒 Aceite</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Leche')">🥛 Leche</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Pan')">🍞 Pan</button>
-                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Jabón de manos')">🧼 Jabón manos</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Bayetas')">🧼 Bayetas</button>
                 </div>
                 <div id="listaArticulos" class="checkbox-group">Cargando...</div>
                 <hr>
@@ -2290,9 +2481,68 @@
         </div>
     </div>
 
+    <!-- MODAL ÚNICO DE NOVEDADES DE ACTUALIZACIÓN -->
+    <div id="modalNovedades" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tituloNovedades">
+        <div class="novedades-card">
+            <div class="novedades-header">
+                <h3 id="tituloNovedades" class="novedades-title">✨ NOVEDADES</h3>
+                <button type="button" id="btnCerrarNovedadesX" class="novedades-close" aria-label="Cerrar">✕</button>
+            </div>
+            <p class="novedades-intro">Roomy se ha actualizado con varias mejoras para que sea más cómoda y rápida:</p>
+            <div class="novedades-lista">
+                <div class="novedades-item">
+                    <span class="novedades-ico">🍏</span>
+                    <div class="novedades-txt">
+                        <strong>Nuevo diseño Apple Liquid Glass</strong>
+                        Cambia entre el estilo Retro y el nuevo estilo cristal cuando quieras desde tu avatar arriba a la derecha.
+                    </div>
+                </div>
+                <div class="novedades-item">
+                    <span class="novedades-ico">⚙️</span>
+                    <div class="novedades-txt">
+                        <strong>Menú más limpio y ordenado</strong>
+                        Las opciones secundarias (avatar, color, vacaciones, sonido...) están ahora agrupadas en <em>Ajustes</em>.
+                    </div>
+                </div>
+                <div class="novedades-item">
+                    <span class="novedades-ico">🏖️</span>
+                    <div class="novedades-txt">
+                        <strong>Modo Vacaciones y Ausente</strong>
+                        Si no estás una semana, cambia tu turno automáticamente por el siguiente y deshazlo si cambias de plan.
+                    </div>
+                </div>
+                <div class="novedades-item">
+                    <span class="novedades-ico">🛒</span>
+                    <div class="novedades-txt">
+                        <strong>Chips rápidos en la Compra</strong>
+                        Añade básicos del piso (papel, Fairy, bolsas...) a la lista con un solo toque.
+                    </div>
+                </div>
+                <div class="novedades-item">
+                    <span class="novedades-ico">💬</span>
+                    <div class="novedades-txt">
+                        <strong>Recordatorio de deudas por WhatsApp</strong>
+                        En <em>Gastos</em> verás un botón para abrir WhatsApp directo al compañero con un mensaje listo para enviar.
+                    </div>
+                </div>
+                <div class="novedades-item">
+                    <span class="novedades-ico">🏆</span>
+                    <div class="novedades-txt">
+                        <strong>Medallas en TOP y app más fluida</strong>
+                        Nuevos logros desbloqueables, animaciones al cambiar de pestaña y soporte para el botón atrás del móvil.
+                    </div>
+                </div>
+            </div>
+            <div class="novedades-acciones">
+                <button type="button" id="btnProbarAppleNovedades" class="btn-outline" style="margin: 0;">🍏 PROBAR ESTILO APPLE</button>
+                <button type="button" id="btnCerrarNovedadesOk" style="margin: 0;">¡ENTENDIDO!</button>
+            </div>
+        </div>
+    </div>
+
     <div id="toastContainer"></div>
 
     <!-- Chart.js se carga bajo demanda desde app.js al abrir Estadísticas -->
-    <script type="module" src="app.js?v=227"></script>
+    <script type="module" src="app.js?v=231"></script>
 </body>
 </html>

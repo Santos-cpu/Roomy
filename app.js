@@ -435,6 +435,10 @@ window.mostrarModal = function({ titulo, mensaje, tipo = 'alert', valorInput = '
         
         overlay.classList.add('active');
         const close = () => {
+            inputEl.blur();
+            if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                document.activeElement.blur();
+            }
             overlay.classList.remove('active');
             btnConfirm.onclick = null;
             btnCancel.onclick = null;
@@ -896,6 +900,7 @@ function unirseYGuardar(nombre, id, nombrePiso) {
 async function mostrarDashboard(nombre, id) {
     resetearEstadoPisoEnMemoria();
     pantallaDashboard.classList.remove('hidden');
+    programarModalNovedades();
     if (unsubGrupo) unsubGrupo();
 
     unsubGrupo = onSnapshot(doc(db, "grupos", id), async (docSnap) => {
@@ -978,10 +983,61 @@ document.getElementById('btnToggleSonido').addEventListener('click', (e) => {
 
 document.getElementById('btnToggleTema').addEventListener('click', (e) => {
     e.stopPropagation();
+    const menu = document.getElementById('menuPerfil');
+    if (menu) menu.classList.add('hidden');
     const nuevoTema = temaActual === 'apple' ? 'retro' : 'apple';
     localStorage.setItem('temaRoomy', nuevoTema);
     aplicarTemaVisual(nuevoTema);
     window.playRetroSound('blip');
+});
+
+// --- MODAL ÚNICO DE NOVEDADES DE ACTUALIZACIÓN ---
+const VERSION_NOVEDADES = '2026-12-14-v1';
+let novedadesTimer = null;
+
+function marcarNovedadesVistas() {
+    localStorage.setItem('roomy_novedades_vistas', VERSION_NOVEDADES);
+}
+
+function cerrarModalNovedades() {
+    marcarNovedadesVistas();
+    cerrarOverlayConHistorial('modalNovedades');
+}
+
+function programarModalNovedades() {
+    if (localStorage.getItem('roomy_novedades_vistas') === VERSION_NOVEDADES) return;
+    if (novedadesTimer) clearTimeout(novedadesTimer);
+    novedadesTimer = setTimeout(() => {
+        novedadesTimer = null;
+        if (localStorage.getItem('roomy_novedades_vistas') === VERSION_NOVEDADES) return;
+        const dash = document.getElementById('pantallaDashboard');
+        if (!dash || dash.classList.contains('hidden')) return;
+        const btnApple = document.getElementById('btnProbarAppleNovedades');
+        if (btnApple) btnApple.classList.toggle('hidden', temaActual === 'apple');
+        abrirOverlayConHistorial('modalNovedades', () => marcarNovedadesVistas());
+    }, 500);
+}
+
+document.getElementById('btnCerrarNovedadesX')?.addEventListener('click', () => {
+    window.playRetroSound('blip');
+    cerrarModalNovedades();
+});
+
+document.getElementById('btnCerrarNovedadesOk')?.addEventListener('click', () => {
+    window.playRetroSound('blip');
+    cerrarModalNovedades();
+});
+
+document.getElementById('btnProbarAppleNovedades')?.addEventListener('click', () => {
+    localStorage.setItem('temaRoomy', 'apple');
+    aplicarTemaVisual('apple');
+    window.playRetroSound('blip');
+    cerrarModalNovedades();
+    window.mostrarToast('Estilo Apple activado', '🍏');
+});
+
+document.getElementById('modalNovedades')?.addEventListener('click', (e) => {
+    if (e.target.id === 'modalNovedades') cerrarModalNovedades();
 });
 
 // --- GESTOR UNIFICADO DE VISTAS FLOTANTES Y MODALES (SOPORTE BOTÓN/GESTO ATRÁS DEL MÓVIL EN TODAS LAS VISTAS) ---
@@ -1903,17 +1959,19 @@ document.getElementById('btnCopiarEnlace').addEventListener('click', async () =>
 
 let tabTransitionSwapTimer = null;
 let tabTransitionCleanupTimer = null;
+let tabTransitionRafId = null;
 
 function limpiarAnimacionPestana() {
     if (tabTransitionSwapTimer) { clearTimeout(tabTransitionSwapTimer); tabTransitionSwapTimer = null; }
     if (tabTransitionCleanupTimer) { clearTimeout(tabTransitionCleanupTimer); tabTransitionCleanupTimer = null; }
+    if (tabTransitionRafId) { cancelAnimationFrame(tabTransitionRafId); tabTransitionRafId = null; }
     const cont = document.getElementById('vistasPrincipales');
     if (cont) {
         cont.querySelectorAll('.retro-blocks-overlay, .glass-laser-overlay').forEach(el => el.remove());
     }
     ['vistaGastos', 'vistaCompra', 'vistaLimpieza', 'vistaRanking'].forEach(v => {
         const el = document.getElementById(v);
-        if (el) el.classList.remove('retro-tab-snap', 'glass-laser-reveal');
+        if (el) el.classList.remove('retro-tab-snap');
     });
 }
 
@@ -1946,32 +2004,38 @@ function activarPestaña(idTab, idVista) {
     }
 
     if (document.body.classList.contains('tema-apple')) {
-        // ESTILO APPLE LIQUID GLASS: láser rojo grabando la pantalla como metal (con punto focal y chispas)
+        // ESTILO APPLE LIQUID GLASS: láser rojo grabando la pantalla (100% GPU con cortina + translate3d)
         mostrarSoloDestino();
-        void vistaDestino.offsetWidth;
-        vistaDestino.classList.add('glass-laser-reveal');
+
+        const altoVisible = Math.max(280, Math.min(cont.offsetHeight || 440, window.innerHeight));
+        const ancho = cont.offsetWidth || 360;
 
         const overlay = document.createElement('div');
         overlay.className = 'glass-laser-overlay';
+        overlay.style.height = `${altoVisible}px`;
+
+        const curtain = document.createElement('div');
+        curtain.className = 'glass-laser-curtain';
+        overlay.appendChild(curtain);
+
         const beam = document.createElement('div');
         beam.className = 'glass-laser-beam';
-        const dist = Math.max(260, Math.min(cont.offsetHeight || 420, 680));
-        const ancho = cont.offsetWidth || 360;
-        beam.style.setProperty('--laser-dist', `${dist}px`);
+        beam.style.setProperty('--laser-dist', `${altoVisible}px`);
         beam.style.setProperty('--laser-width', `${ancho}px`);
         overlay.appendChild(beam);
 
-        // Chispas incandescentes saltando a lo largo del recorrido del láser
+        // 6 chispas incandescentes ligeras (sin box-shadow) saltando al paso del láser
         const fragSparks = document.createDocumentFragment();
-        for (let i = 0; i < 12; i++) {
+        const totalSparks = 6;
+        for (let i = 0; i < totalSparks; i++) {
             const sp = document.createElement('div');
             sp.className = 'glass-laser-spark';
-            const fracY = (i + 0.5) / 12;
-            const posX = 10 + ((i * 29) % 80);
-            const sx = ((i % 2 === 0 ? 1 : -1) * (10 + (i * 5) % 18)).toFixed(0);
-            const sy = (-(10 + (i * 7) % 18)).toFixed(0);
+            const fracY = (i + 0.45) / totalSparks;
+            const posX = 14 + ((i * 31) % 72);
+            const sx = ((i % 2 === 0 ? 1 : -1) * (12 + (i * 5) % 16)).toFixed(0);
+            const sy = (-(12 + (i * 7) % 16)).toFixed(0);
             sp.style.left = `${posX}%`;
-            sp.style.top = `${Math.round(fracY * dist)}px`;
+            sp.style.top = `${Math.round(fracY * altoVisible)}px`;
             sp.style.setProperty('--delay', `${Math.round(fracY * 260)}ms`);
             sp.style.setProperty('--sx', `${sx}px`);
             sp.style.setProperty('--sy', `${sy}px`);
@@ -1980,9 +2044,17 @@ function activarPestaña(idTab, idVista) {
         overlay.appendChild(fragSparks);
         cont.appendChild(overlay);
 
+        // Arrancar en el siguiente frame para que el navegador termine de pintar las tarjetas Glass antes del barrido
+        tabTransitionRafId = requestAnimationFrame(() => {
+            tabTransitionRafId = requestAnimationFrame(() => {
+                tabTransitionRafId = null;
+                overlay.classList.add('running');
+            });
+        });
+
         tabTransitionCleanupTimer = setTimeout(() => {
             limpiarAnimacionPestana();
-        }, 420);
+        }, 480);
     } else {
         // ESTILO RETRO: transición RPG clásico (estilo Pokémon / Game Boy) con 8 franjas alternas
         const overlay = document.createElement('div');
