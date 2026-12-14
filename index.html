@@ -10,10 +10,16 @@
     <link rel="icon" type="image/png" href="icon-192.png?v=2">
     <link rel="apple-touch-icon" href="icon-192.png?v=2">
     
-    <!-- Fuentes Retro: Press Start 2P para títulos/botones y Chakra Petch para lectura limpia -->
+    <!-- Preconexiones y precarga para acelerar la apertura inicial -->
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+    <link rel="modulepreload" href="app.js?v=224">
+
+    <!-- Fuentes Retro cargadas sin bloquear el primer render -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Press+Start+2P&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Press+Start+2P&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Press+Start+2P&display=swap" rel="stylesheet"></noscript>
     
     <style>
         :root {
@@ -1214,6 +1220,7 @@
             border-radius: 999px;
         }
 
+        body.tema-apple #vistaAjustes,
         body.tema-apple #vistaInquilinos,
         body.tema-apple #vistaMaster,
         body.tema-apple #vistaTablon,
@@ -1278,9 +1285,398 @@
         body.tema-apple hr {
             border-top: 1px solid rgba(255, 255, 255, 0.12);
         }
+
+        /* ==========================================================================
+           ANIMACIONES DE TRANSICIÓN ENTRE PESTAÑAS (RETRO BLOQUES + APPLE LÁSER)
+           ========================================================================== */
+        #vistasPrincipales {
+            position: relative;
+        }
+
+        /* 1. Estilo Retro: transición RPG clásico (estilo Pokémon / Game Boy) con franjas alternas */
+        .retro-blocks-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 40;
+            pointer-events: none;
+            display: grid;
+            grid-template-rows: repeat(8, 1fr);
+            overflow: hidden;
+            border-radius: 4px;
+        }
+
+        .retro-stripe {
+            width: 100%;
+            height: 100%;
+            background: #0b0d17;
+            border-top: 1px solid rgba(0, 229, 255, 0.28);
+            border-bottom: 1px solid rgba(0, 229, 255, 0.12);
+            will-change: transform;
+        }
+
+        .retro-stripe.from-left {
+            border-right: 4px solid #00e5ff;
+            box-shadow: 4px 0 12px rgba(0, 229, 255, 0.55);
+            animation: retroPokemonLeft 350ms cubic-bezier(0.4, 0, 0.2, 1) var(--delay, 0ms) forwards;
+        }
+
+        .retro-stripe.from-right {
+            background: #121629;
+            border-left: 4px solid #ffbe0b;
+            box-shadow: -4px 0 12px rgba(255, 190, 11, 0.55);
+            animation: retroPokemonRight 350ms cubic-bezier(0.4, 0, 0.2, 1) var(--delay, 0ms) forwards;
+        }
+
+        @keyframes retroPokemonLeft {
+            0% { transform: translateX(-104%); }
+            42% { transform: translateX(0%); }
+            58% { transform: translateX(0%); }
+            100% { transform: translateX(104%); }
+        }
+
+        @keyframes retroPokemonRight {
+            0% { transform: translateX(104%); }
+            42% { transform: translateX(0%); }
+            58% { transform: translateX(0%); }
+            100% { transform: translateX(-104%); }
+        }
+
+        .retro-tab-snap {
+            animation: retroTabSnapIn 140ms steps(3, end) both;
+        }
+
+        @keyframes retroTabSnapIn {
+            0% { opacity: 0.4; }
+            100% { opacity: 1; }
+        }
+
+        /* 2. Estilo Apple Liquid Glass: láser rojo grabando la pantalla como metal */
+        .glass-laser-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 40;
+            pointer-events: none;
+            overflow: hidden;
+            border-radius: 22px;
+        }
+
+        .glass-laser-beam {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            height: 3px;
+            background: linear-gradient(90deg, transparent 0%, #ff1e38 12%, #ff6b4a 38%, #ffffff 50%, #ff6b4a 62%, #ff1e38 88%, transparent 100%);
+            box-shadow:
+                0 0 10px 2px rgba(255, 40, 60, 0.98),
+                0 0 26px 8px rgba(255, 20, 40, 0.65);
+            will-change: transform, opacity;
+            animation: glassLaserSweep 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        /* Estela de calor rojo/naranja recién grabado */
+        .glass-laser-beam::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 2px;
+            height: 36px;
+            background: linear-gradient(180deg, transparent 0%, rgba(255, 45, 55, 0.28) 100%);
+        }
+
+        /* Punto focal incandescente que recorre horizontalmente la línea al grabar */
+        .glass-laser-beam::after {
+            content: '';
+            position: absolute;
+            top: -4px;
+            left: 0;
+            width: 22px;
+            height: 11px;
+            border-radius: 999px;
+            background: radial-gradient(circle, #ffffff 0%, #ffbe55 45%, #ff1e38 80%, transparent 100%);
+            box-shadow: 0 0 14px 4px rgba(255, 110, 60, 0.95), 0 0 22px 6px rgba(255, 25, 45, 0.85);
+            animation: glassLaserZip 95ms linear infinite alternate;
+        }
+
+        @keyframes glassLaserZip {
+            0% { transform: translateX(0); }
+            100% { transform: translateX(calc(var(--laser-width, 360px) - 22px)); }
+        }
+
+        .glass-laser-spark {
+            position: absolute;
+            width: 3px;
+            height: 3px;
+            border-radius: 50%;
+            background: #fff3c4;
+            box-shadow: 0 0 6px 2px #ff5e3a, 0 0 10px 3px #ff1e38;
+            opacity: 0;
+            will-change: transform, opacity;
+            animation: glassSparkFly 220ms ease-out var(--delay, 0ms) forwards;
+        }
+
+        @keyframes glassSparkFly {
+            0% { opacity: 1; transform: translate(0, 0) scale(1.1); }
+            100% { opacity: 0; transform: translate(var(--sx, 14px), var(--sy, -18px)) scale(0.2); }
+        }
+
+        @keyframes glassLaserSweep {
+            0% { transform: translateY(0); opacity: 1; }
+            86% { opacity: 1; }
+            100% { transform: translateY(var(--laser-dist, 420px)); opacity: 0; }
+        }
+
+        .glass-laser-reveal {
+            will-change: clip-path, opacity;
+            animation: glassLaserReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        @keyframes glassLaserReveal {
+            0% { clip-path: inset(0 0 100% 0 round 22px); opacity: 0.78; }
+            100% { clip-path: inset(0 0 0% 0 round 22px); opacity: 1; }
+        }
+
+        /* ==========================================================================
+           CHIPS RÁPIDOS COMPRA, BOTÓN WA DEUDAS, TOASTS, CONFETI Y MEDALLAS TOP
+           ========================================================================== */
+        .chips-compra-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 14px;
+        }
+
+        .chip-compra {
+            width: auto;
+            margin: 0;
+            padding: 6px 10px;
+            font-family: var(--font-body);
+            font-size: 0.8em;
+            font-weight: 700;
+            text-transform: none;
+            background: var(--bg-panel);
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            box-shadow: 0 2px 0 #000;
+            line-height: 1.2;
+        }
+
+        .chip-compra:active {
+            border-color: var(--arcade-yellow);
+            color: var(--arcade-yellow);
+        }
+
+        body.tema-apple .chip-compra {
+            background: rgba(255, 255, 255, 0.09);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 999px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+            font-weight: 600;
+        }
+
+        .btn-wa-deuda {
+            background-color: #25d366;
+            color: #000;
+            border: 2px solid #fff;
+            width: auto;
+            padding: 7px 8px;
+            margin: 0;
+            font-family: var(--font-pixel);
+            font-size: 9px;
+            box-shadow: 0 3px 0 #128c7e;
+            flex-shrink: 0;
+            line-height: 1;
+        }
+
+        body.tema-apple .btn-wa-deuda {
+            background: rgba(37, 211, 102, 0.88);
+            color: #041d0d;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 999px;
+            padding: 7px 10px;
+            font-size: 12px;
+            box-shadow: 0 4px 12px rgba(37, 211, 102, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+        }
+
+        /* Notificaciones Toast flotantes abajo */
+        #toastContainer {
+            position: fixed;
+            left: 50%;
+            bottom: 22px;
+            transform: translateX(-50%);
+            z-index: 10050;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            pointer-events: none;
+            width: min(92vw, 360px);
+        }
+
+        .roomy-toast {
+            background: #151828;
+            color: var(--text-main);
+            border: 2px solid var(--border-highlight);
+            border-radius: 4px;
+            padding: 10px 14px;
+            font-size: 0.88em;
+            font-weight: 700;
+            box-shadow: 4px 4px 0 #000;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            opacity: 0;
+            transform: translateY(14px);
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            max-width: 100%;
+        }
+
+        .roomy-toast.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        body.tema-apple .roomy-toast {
+            background: rgba(20, 24, 36, 0.92);
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            border-radius: 999px;
+            padding: 10px 18px;
+            box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+        }
+
+        /* Confeti de celebración */
+        .confetti-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 10040;
+            pointer-events: none;
+            overflow: hidden;
+        }
+
+        .confetti-piece {
+            position: absolute;
+            top: 42%;
+            left: 50%;
+            width: 7px;
+            height: 7px;
+            border-radius: 0;
+            opacity: 0;
+            will-change: transform, opacity;
+            animation: confettiBurst 950ms cubic-bezier(0.15, 0.85, 0.3, 1) var(--cdelay, 0ms) forwards;
+        }
+
+        body.tema-apple .confetti-piece {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            box-shadow: 0 0 8px currentColor;
+        }
+
+        @keyframes confettiBurst {
+            0% {
+                opacity: 1;
+                transform: translate(0, 0) rotate(0deg) scale(0.8);
+            }
+            75% {
+                opacity: 1;
+            }
+            100% {
+                opacity: 0;
+                transform: translate(var(--cx, 0px), var(--cy, 120px)) rotate(var(--crot, 360deg)) scale(0.4);
+            }
+        }
+
+        /* Medallas / Logros en TOP */
+        .medallas-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: 7px;
+        }
+
+        .medalla-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 0.72em;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            color: var(--text-main);
+        }
+
+        body.tema-apple .medalla-badge {
+            border-radius: 999px;
+            padding: 3px 8px;
+            background: rgba(255, 255, 255, 0.09);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+
+        /* Barra compacta de presencia (En casa / Fuera / Visita) */
+        .presencia-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 12px;
+            align-items: center;
+        }
+
+        .presencia-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 8px;
+            background: #090a10;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            font-size: 0.78em;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .presencia-pill.es-yo {
+            border-color: var(--arcade-yellow);
+            cursor: pointer;
+        }
+
+        .presencia-pill.estado-casa {
+            border-color: rgba(46, 196, 182, 0.65);
+        }
+
+        .presencia-pill.estado-fuera {
+            opacity: 0.65;
+        }
+
+        .presencia-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            display: inline-block;
+            flex-shrink: 0;
+        }
+
+        body.tema-apple .presencia-pill {
+            background: rgba(255, 255, 255, 0.07);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 999px;
+            padding: 5px 10px;
+        }
+
+        body.tema-apple .presencia-pill.es-yo {
+            border-color: rgba(255, 214, 10, 0.7);
+        }
     </style>
 </head>
 <body>
+<script>if(localStorage.getItem('temaRoomy')==='apple'){document.body.classList.add('tema-apple');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#0c0e14');}</script>
 
     <!-- PANTALLA: MIS PISOS (SELECT STAGE) -->
     <div id="pantallaMisPisos" class="card hidden">
@@ -1342,39 +1738,21 @@
                     </button>
                     <div id="menuPerfil" class="hidden" style="position: absolute; top: 100%; right: 0; margin-top: 8px; background: var(--bg-card); border: 2px solid #fff; border-radius: 4px; width: 230px; box-shadow: 6px 6px 0px #000; z-index: 200; overflow: hidden;">
                         <div style="background: #090a10; padding: 6px 12px; font-family: var(--font-pixel); font-size: 8px; color: var(--arcade-yellow); border-bottom: 2px solid var(--border-color);">MENÚ DE PAUSA</div>
-                        <div id="btnCambiarAvatar" class="menu-item">
-                            <span>😎</span> <span>Cambiar mi Avatar</span>
-                        </div>
-                        <div id="btnCambiarColor" class="menu-item">
-                            <span>🎨</span> <span>Cambiar mi Color</span>
-                        </div>
-                        <div id="btnToggleSonido" class="menu-item">
-                            <span id="iconoToggleSonido">🔊</span> <span id="textoToggleSonido">FX / Vibración: ON</span>
-                        </div>
-                        <div id="btnToggleTema" class="menu-item">
-                            <span id="iconoToggleTema">🕹️</span> <span id="textoToggleTema">Tema: Estilo Retro</span>
-                        </div>
-                        <div id="btnAbrirIntercambio" class="menu-item" style="color: var(--border-highlight);">
-                            <span>🔄</span> <span>Intercambiar tareas</span>
-                        </div>
-                        <!-- Botón exclusivo para Diego / Creador -->
+                        <!-- 1. Panel Maestro (solo Diego / Creador) -->
                         <div id="btnAbrirMaster" class="menu-item hidden" style="color: var(--arcade-yellow); background: rgba(255, 190, 11, 0.08);">
                             <span>👑</span> <span>Panel Maestro</span>
                         </div>
-                        <div id="btnGestionarInquilinos" class="menu-item">
-                            <span>👥</span> <span>Editar inquilinos</span>
-                        </div>
+                        <!-- 2. Invitar -->
                         <div id="btnCopiarEnlace" class="menu-item">
                             <span>🔗</span> <span>Invitar (Copiar URL)</span>
                         </div>
-                        <div id="btnEditarNombrePiso" class="menu-item">
-                            <span>✏️</span> <span>Renombrar Piso</span>
+                        <!-- 3. Tema -->
+                        <div id="btnToggleTema" class="menu-item">
+                            <span id="iconoToggleTema">🍏</span> <span id="textoToggleTema">Cambiar a Estilo Apple</span>
                         </div>
-                        <div id="btnCambiarUsuarioMenu" class="menu-item" style="color: var(--arcade-orange);">
-                            <span>🔄</span> <span>Cambiar quién soy</span>
-                        </div>
-                        <div id="btnVolverMenu" class="menu-item" style="color: var(--arcade-red);">
-                            <span>🏠</span> <span>Mis pisos / Salir</span>
+                        <!-- 4. Ajustes -->
+                        <div id="btnAbrirAjustes" class="menu-item">
+                            <span>⚙️</span> <span>Ajustes</span>
                         </div>
                     </div>
                 </div>
@@ -1478,9 +1856,19 @@
             <!-- VISTA: COMPRA -->
             <div id="vistaCompra" class="card hidden">
                 <h4>INVENTARIO DE COMPRA</h4>
-                <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+                <div style="display: flex; gap: 8px; margin-bottom: 10px;">
                     <input type="text" id="inputNuevoArticulo" placeholder="Añadir ítem (Ej. Leche)..." style="margin-bottom: 0;">
                     <button type="button" id="btnAñadirArticulo" style="width: 54px; margin-bottom: 0; font-size: 1.2em;">+</button>
+                </div>
+                <div class="chips-compra-grid">
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Papel higiénico')">🧻 Papel higiénico</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Fairy / Lavavajillas')">🫧 Fairy</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Bolsas de basura')">🗑️ Bolsas basura</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Estropajos')">🧽 Estropajos</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Aceite')">🫒 Aceite</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Leche')">🥛 Leche</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Pan')">🍞 Pan</button>
+                    <button type="button" class="chip-compra" onclick="anadirArticuloRapido('Jabón de manos')">🧼 Jabón manos</button>
                 </div>
                 <div id="listaArticulos" class="checkbox-group">Cargando...</div>
                 <hr>
@@ -1634,6 +2022,52 @@
             </div>
         </div>
 
+        <!-- VISTA ESPECIAL: AJUSTES (PANTALLA COMPLETA) -->
+        <div id="vistaAjustes" class="hidden" style="background: var(--bg-dark); position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 100; padding: 16px; box-sizing: border-box; overflow-y: auto; padding-bottom: 90px;">
+            <div style="max-width: 420px; margin: 0 auto;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding-top: 6px; border-bottom: 2px solid var(--border-color); padding-bottom: 10px;">
+                    <h2 style="margin: 0;">⚙️ AJUSTES</h2>
+                    <button type="button" id="btnCerrarAjustes" class="btn-secundario" style="padding: 8px 12px; width: auto; margin: 0; font-size: 11px;">✕</button>
+                </div>
+
+                <div class="card" style="padding: 12px 0;">
+                    <h4 style="padding: 0 16px; margin-bottom: 8px;">PERFIL Y PREFERENCIAS</h4>
+                    <div id="btnCambiarAvatar" class="menu-item">
+                        <span>😎</span> <span>Cambiar mi Avatar</span>
+                    </div>
+                    <div id="btnCambiarColor" class="menu-item">
+                        <span>🎨</span> <span>Cambiar mi Color</span>
+                    </div>
+                    <div id="btnToggleSonido" class="menu-item">
+                        <span id="iconoToggleSonido">🔊</span> <span id="textoToggleSonido">FX / Vibración: ON</span>
+                    </div>
+                </div>
+
+                <div class="card" style="padding: 12px 0;">
+                    <h4 style="padding: 0 16px; margin-bottom: 8px;">GESTIÓN DEL PISO</h4>
+                    <div id="btnAbrirIntercambio" class="menu-item" style="color: var(--border-highlight);">
+                        <span>🔄</span> <span>Intercambiar tareas</span>
+                    </div>
+                    <div id="btnGestionarInquilinos" class="menu-item">
+                        <span>👥</span> <span>Editar inquilinos</span>
+                    </div>
+                    <div id="btnEditarNombrePiso" class="menu-item">
+                        <span>✏️</span> <span>Renombrar Piso</span>
+                    </div>
+                </div>
+
+                <div class="card" style="padding: 12px 0;">
+                    <h4 style="padding: 0 16px; margin-bottom: 8px;">SESIÓN</h4>
+                    <div id="btnCambiarUsuarioMenu" class="menu-item" style="color: var(--arcade-orange);">
+                        <span>🔄</span> <span>Cambiar quién soy</span>
+                    </div>
+                    <div id="btnVolverMenu" class="menu-item" style="color: var(--arcade-red);">
+                        <span>🏠</span> <span>Mis pisos / Salir</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- VISTA ESPECIAL: GESTIONAR INQUILINOS -->
         <div id="vistaInquilinos" class="hidden" style="background: var(--bg-dark); position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 100; padding: 16px; box-sizing: border-box; overflow-y: auto; padding-bottom: 90px;">
             <div style="max-width: 420px; margin: 0 auto;">
@@ -1696,6 +2130,12 @@
                     <p style="font-size: 0.82em; color: var(--text-muted); margin-top: -6px; margin-bottom: 14px;">Si alguien ha marcado una misión como hecha sin limpiar, anúlala aquí:</p>
                     <div id="listaAuditoriaTareasMaster" style="display: flex; flex-direction: column; gap: 10px;"></div>
                 </div>
+
+                <div class="card">
+                    <h4>📡 PRESENCIA EN EL PISO (WI-FI)</h4>
+                    <p style="font-size: 0.82em; color: var(--text-muted); margin-top: -6px; margin-bottom: 12px;">Último estado detectado por IP pública al abrir la app:</p>
+                    <div id="listaPresenciaMaster" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
             </div>
         </div>
 
@@ -1721,7 +2161,12 @@
                             <img id="imgWifiQR" src="" style="width: 140px; height: 140px; display: block; margin: 0 auto;">
                             <p style="color: #000; font-size: 0.75em; font-weight: 700; margin: 6px 0 0 0;">ESCANEA PARA CONECTAR</p>
                         </div>
-                        <button type="button" id="btnCopiarWifi" class="btn-outline" style="margin-top: 16px; margin-bottom: 0; padding: 10px;">COPIAR CLAVE</button>
+                        <button type="button" id="btnCopiarWifi" class="btn-outline" style="margin-top: 16px; margin-bottom: 10px; padding: 10px;">COPIAR CLAVE</button>
+                        <div id="estadoIpWifiTablon" style="font-size: 0.76em; color: var(--text-muted); margin-bottom: 8px;">Detección Wi-Fi: Sin configurar</div>
+                        <div style="display: flex; gap: 6px;">
+                            <button type="button" id="btnGuardarIpWifi" class="btn-secundario" style="margin-bottom: 0; flex: 1; padding: 9px; font-size: 8.5px;">📡 REGISTRAR WI-FI ACTUAL</button>
+                            <button type="button" id="btnLimpiarIpsWifi" class="btn-secundario hidden" style="margin-bottom: 0; width: auto; padding: 9px 10px; font-size: 8.5px; color: var(--arcade-red);" title="Borrar Wi-Fis registrados">🗑️</button>
+                        </div>
                     </div>
 
                     <div class="info-block">
@@ -1841,7 +2286,9 @@
         </div>
     </div>
 
+    <div id="toastContainer"></div>
+
     <!-- Chart.js se carga bajo demanda desde app.js al abrir Estadísticas -->
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=224"></script>
 </body>
 </html>

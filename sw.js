@@ -1,8 +1,8 @@
-const CACHE_NAME = 'roomy-v2.13-retro';
+const CACHE_NAME = 'roomy-v2.24-fast';
 const ASSETS = [
     './',
     './index.html',
-    './app.js',
+    './app.js?v=224',
     './manifest.json?v=2',
     './icon-192.png?v=2',
     './icon-512.png?v=2'
@@ -31,13 +31,32 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(req.url);
 
-    // Caché para las fuentes de Google Fonts (evita parpadeos de texto y ahorra datos)
+    // 1. SDKs versionados de Firebase (gstatic.com) y Chart.js: Cache-First (inmutables, ahorra 1-2s al abrir)
+    if (url.origin === 'https://www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
+        event.respondWith(
+            caches.match(req).then((cached) => {
+                if (cached) return cached;
+                return fetch(req).then((res) => {
+                    if (res && res.ok) {
+                        const copy = res.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                    }
+                    return res;
+                });
+            })
+        );
+        return;
+    }
+
+    // 2. Fuentes de Google Fonts: Cache-First con actualización en segundo plano
     if (url.origin.includes('fonts.googleapis.com') || url.origin.includes('fonts.gstatic.com')) {
         event.respondWith(
             caches.match(req).then((cached) => {
                 const networked = fetch(req).then((res) => {
-                    const copy = res.clone();
-                    caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                    if (res && res.ok) {
+                        const copy = res.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                    }
                     return res;
                 }).catch(() => cached);
                 return cached || networked;
@@ -46,14 +65,19 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Estrategia Network-First para los archivos propios de la app (siempre actualizados si hay red, y offline si no hay)
+    // 3. Archivos propios de la app: Stale-While-Revalidate (apertura instantánea desde caché + actualiza en segundo plano)
     if (url.origin === self.location.origin) {
         event.respondWith(
-            fetch(req).then((res) => {
-                const copy = res.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-                return res;
-            }).catch(() => caches.match(req))
+            caches.match(req).then((cached) => {
+                const networked = fetch(req).then((res) => {
+                    if (res && res.ok) {
+                        const copy = res.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                    }
+                    return res;
+                }).catch(() => cached);
+                return cached || networked;
+            })
         );
     }
 });

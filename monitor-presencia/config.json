@@ -1,0 +1,10 @@
+{
+  "projectId": "piso-app-11882",
+  "idPiso": "piso-9g6gui",
+  "intervaloSegundos": 90,
+  "minutosCortesiaFuera": 12,
+  "dispositivos": {
+    "Diego": ["da-80-21-b5-21-c9"],
+    "Sergio": ["06-3f-7e-1a-66-d8"]
+  }
+}

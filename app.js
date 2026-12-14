@@ -178,8 +178,8 @@ function aplicarTemaVisual(tema = temaActual) {
     const icono = document.getElementById('iconoToggleTema');
     const texto = document.getElementById('textoToggleTema');
     if (icono && texto) {
-        icono.innerText = esApple ? '🍏' : '🕹️';
-        texto.innerText = esApple ? 'Tema: Estilo Apple' : 'Tema: Estilo Retro';
+        icono.innerText = esApple ? '🕹️' : '🍏';
+        texto.innerText = esApple ? 'Cambiar a Estilo Retro' : 'Cambiar a Estilo Apple';
     }
 }
 
@@ -507,6 +507,55 @@ window.mostrarSelectorColorModal = function(coloresDisponibles) {
 window.mostrarAlerta = (t, m) => window.mostrarModal({titulo: t, mensaje: m, tipo: 'alert'});
 window.mostrarConfirmacion = (t, m) => window.mostrarModal({titulo: t, mensaje: m, tipo: 'confirm'});
 window.mostrarPrompt = (t, m, val) => window.mostrarModal({titulo: t, mensaje: m, tipo: 'prompt', valorInput: val});
+
+// --- NOTIFICACIONES TOAST FLOTANTES (2s, NO BLOQUEANTES) ---
+window.mostrarToast = function(mensaje, icono = '✅') {
+    const cont = document.getElementById('toastContainer');
+    if (!cont) return;
+    const toast = document.createElement('div');
+    toast.className = 'roomy-toast';
+    toast.innerHTML = `<span style="font-size:1.15em;">${escapeHtml(icono)}</span><span>${escapeHtml(mensaje)}</span>`;
+    cont.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('visible'));
+    setTimeout(() => {
+        toast.classList.remove('visible');
+        setTimeout(() => toast.remove(), 240);
+    }, 2100);
+};
+
+// --- MICRO-ANIMACIÓN DE CELEBRACIÓN (CONFETI 8-BIT EN RETRO / PARTÍCULAS SUAVES EN APPLE GLASS) ---
+window.lanzarCelebracion = function() {
+    const layer = document.createElement('div');
+    layer.className = 'confetti-layer';
+    const esApple = document.body.classList.contains('tema-apple');
+    const colores = esApple
+        ? ['#0a84ff', '#30d158', '#ffd60a', '#ff453a', '#5ac8fa', '#bf5af2']
+        : ['#ffbe0b', '#00e5ff', '#2ec4b6', '#ff0055', '#fb5607', '#ffffff'];
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 28; i++) {
+        const p = document.createElement('div');
+        p.className = 'confetti-piece';
+        const color = colores[i % colores.length];
+        const angulo = (Math.PI * 2 * i) / 28 + (Math.random() * 0.25 - 0.12);
+        const radio = 75 + Math.random() * 145;
+        const cx = Math.cos(angulo) * radio;
+        const cy = Math.sin(angulo) * radio - 35 + Math.random() * 80;
+        const crot = (Math.random() > 0.5 ? 1 : -1) * (180 + Math.random() * 360);
+        const cdelay = Math.round(Math.random() * 110);
+
+        p.style.background = color;
+        p.style.color = color;
+        p.style.setProperty('--cx', `${cx.toFixed(0)}px`);
+        p.style.setProperty('--cy', `${cy.toFixed(0)}px`);
+        p.style.setProperty('--crot', `${crot.toFixed(0)}deg`);
+        p.style.setProperty('--cdelay', `${cdelay}ms`);
+        frag.appendChild(p);
+    }
+    layer.appendChild(frag);
+    document.body.appendChild(layer);
+    setTimeout(() => layer.remove(), 1150);
+};
 
 const pantallaCrear = document.getElementById('pantallaCrear');
 const pantallaUnirse = document.getElementById('pantallaUnirse');
@@ -878,6 +927,8 @@ async function mostrarDashboard(nombre, id) {
             verificarBadgeHistorial(datos);
             cargarTablon(datos.tablon || { wifi_nombre: "", wifi_pass: "", iban: "", notas: "" });
             actualizarEstadoBotonVacaciones();
+            renderBarraPresencia();
+            comprobarPresenciaPorIP(false);
             recalcularStrikesTotales();
             calcularBalancesYDeudas(ultimosGastos);
             if (!document.getElementById('vistaInquilinos').classList.contains('hidden')) {
@@ -925,20 +976,93 @@ document.getElementById('btnToggleTema').addEventListener('click', (e) => {
     window.playRetroSound('blip');
 });
 
+// --- GESTOR UNIFICADO DE VISTAS FLOTANTES Y MODALES (SOPORTE BOTÓN/GESTO ATRÁS DEL MÓVIL EN TODAS LAS VISTAS) ---
+const pilaOverlaysAbiertos = [];
+let ignorarProximoPopstate = 0;
+
+function abrirOverlayConHistorial(idOverlay, onClose = null) {
+    const el = document.getElementById(idOverlay);
+    if (!el) return;
+    el.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    if (!pilaOverlaysAbiertos.some(item => item.id === idOverlay)) {
+        pilaOverlaysAbiertos.push({ id: idOverlay, onClose });
+        window.history.pushState({ overlayRoomy: idOverlay }, '');
+    }
+}
+
+function reemplazarOverlayEnHistorial(idViejo, idNuevo, onCloseNuevo = null) {
+    const elViejo = document.getElementById(idViejo);
+    if (elViejo) elViejo.classList.add('hidden');
+    const idx = pilaOverlaysAbiertos.findIndex(item => item.id === idViejo);
+    if (idx !== -1) {
+        const [viejo] = pilaOverlaysAbiertos.splice(idx, 1);
+        if (typeof viejo.onClose === 'function') viejo.onClose();
+    }
+    const elNuevo = document.getElementById(idNuevo);
+    if (!elNuevo) return;
+    elNuevo.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    pilaOverlaysAbiertos.push({ id: idNuevo, onClose: onCloseNuevo });
+    if (idx !== -1) {
+        window.history.replaceState({ overlayRoomy: idNuevo }, '');
+    } else {
+        window.history.pushState({ overlayRoomy: idNuevo }, '');
+    }
+}
+
+function cerrarOverlayConHistorial(idOverlay, { desdePopState = false } = {}) {
+    const el = document.getElementById(idOverlay);
+    if (el) el.classList.add('hidden');
+    const idx = pilaOverlaysAbiertos.findIndex(item => item.id === idOverlay);
+    if (idx !== -1) {
+        const [item] = pilaOverlaysAbiertos.splice(idx, 1);
+        if (typeof item.onClose === 'function') item.onClose();
+        if (!desdePopState) {
+            ignorarProximoPopstate++;
+            window.history.back();
+        }
+    }
+    if (pilaOverlaysAbiertos.length === 0) {
+        document.body.style.overflow = 'auto';
+    }
+}
+
+window.addEventListener('popstate', () => {
+    if (ignorarProximoPopstate > 0) {
+        ignorarProximoPopstate--;
+        return;
+    }
+    if (pilaOverlaysAbiertos.length > 0) {
+        const ultimo = pilaOverlaysAbiertos[pilaOverlaysAbiertos.length - 1];
+        cerrarOverlayConHistorial(ultimo.id, { desdePopState: true });
+    }
+});
+
+document.getElementById('btnAbrirAjustes').addEventListener('click', () => {
+    menuPerfil.classList.add('hidden');
+    window.playRetroSound('blip');
+    window.scrollTo(0, 0);
+    abrirOverlayConHistorial('vistaAjustes');
+});
+
+document.getElementById('btnCerrarAjustes').addEventListener('click', () => {
+    window.playRetroSound('blip');
+    cerrarOverlayConHistorial('vistaAjustes');
+});
+
 // --- GESTIÓN DE INQUILINOS (AÑADIR, RENOMBRAR Y QUITAR) ---
 document.getElementById('btnGestionarInquilinos').addEventListener('click', () => {
     menuPerfil.classList.add('hidden');
     window.playRetroSound('blip');
     renderGestionInquilinos();
     window.scrollTo(0, 0);
-    document.body.style.overflow = 'hidden';
-    document.getElementById('vistaInquilinos').classList.remove('hidden');
+    reemplazarOverlayEnHistorial('vistaAjustes', 'vistaInquilinos');
 });
 
 document.getElementById('btnCerrarInquilinos').addEventListener('click', () => {
     window.playRetroSound('blip');
-    document.body.style.overflow = 'auto';
-    document.getElementById('vistaInquilinos').classList.add('hidden');
+    cerrarOverlayConHistorial('vistaInquilinos');
 });
 
 function renderGestionInquilinos() {
@@ -1049,12 +1173,19 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
             }
         });
 
+        const nuevosEstadosPresencia = { ...(datosGrupoCache.estados_presencia || {}) };
+        if (nuevosEstadosPresencia[nombreViejo]) {
+            nuevosEstadosPresencia[nuevoNombre] = nuevosEstadosPresencia[nombreViejo];
+            delete nuevosEstadosPresencia[nombreViejo];
+        }
+
         const updateGrupoObj = {
             participantes: nuevosParticipantes,
             avatares: nuevosAvatares,
             colores: nuevosColores,
             ajustes_faltas: nuevosAjustesFaltas,
-            vacaciones_activas: nuevasVacacionesActivas
+            vacaciones_activas: nuevasVacacionesActivas,
+            estados_presencia: nuevosEstadosPresencia
         };
         if (creadorGrupo === nombreViejo) updateGrupoObj.creador = nuevoNombre;
         operaciones.push({ type: 'update', ref: grupoRef, data: updateGrupoObj });
@@ -1271,14 +1402,12 @@ document.getElementById('btnAbrirMaster').addEventListener('click', async () => 
     window.playRetroSound('blip');
     renderPanelMaestro();
     window.scrollTo(0, 0);
-    document.body.style.overflow = 'hidden';
-    document.getElementById('vistaMaster').classList.remove('hidden');
+    abrirOverlayConHistorial('vistaMaster');
 });
 
 document.getElementById('btnCerrarMaster').addEventListener('click', () => {
     window.playRetroSound('blip');
-    document.body.style.overflow = 'auto';
-    document.getElementById('vistaMaster').classList.add('hidden');
+    cerrarOverlayConHistorial('vistaMaster');
 });
 
 window.modificarFaltaManual = async function(persona, delta) {
@@ -1631,12 +1760,15 @@ function renderPanelMaestro() {
         });
         contTareas.innerHTML = htmlTareas;
     }
+
+    renderBarraPresencia();
 }
 
 document.getElementById('btnCambiarUsuarioMenu').addEventListener('click', async () => {
     menuPerfil.classList.add('hidden');
     const seguro = await window.mostrarConfirmacion("Cambiar quién soy", "¿Entraste con el nombre de otro compañero por error? Volverás a la pantalla para elegir quién eres.");
     if (seguro) {
+        cerrarOverlayConHistorial('vistaAjustes');
         desuscribirListenersPiso();
         localStorage.removeItem('ultimoPisoActivo');
         resetearEstadoPisoEnMemoria();
@@ -1726,18 +1858,118 @@ document.getElementById('btnCopiarEnlace').addEventListener('click', async () =>
     try { 
         await navigator.clipboard.writeText(enlace); 
         window.playRetroSound('blip');
-        await window.mostrarAlerta("Enlace copiado", "¡Pásalo por WhatsApp a tus compañeros para que se unan!"); 
+        window.mostrarToast("Enlace de invitación copiado", "🔗");
     } catch (e) { 
         await window.mostrarAlerta("Error al copiar", "Cópialo manualmente: \n\n" + enlace); 
     }
 });
 
+let tabTransitionSwapTimer = null;
+let tabTransitionCleanupTimer = null;
+
+function limpiarAnimacionPestana() {
+    if (tabTransitionSwapTimer) { clearTimeout(tabTransitionSwapTimer); tabTransitionSwapTimer = null; }
+    if (tabTransitionCleanupTimer) { clearTimeout(tabTransitionCleanupTimer); tabTransitionCleanupTimer = null; }
+    const cont = document.getElementById('vistasPrincipales');
+    if (cont) {
+        cont.querySelectorAll('.retro-blocks-overlay, .glass-laser-overlay').forEach(el => el.remove());
+    }
+    ['vistaGastos', 'vistaCompra', 'vistaLimpieza', 'vistaRanking'].forEach(v => {
+        const el = document.getElementById(v);
+        if (el) el.classList.remove('retro-tab-snap', 'glass-laser-reveal');
+    });
+}
+
 function activarPestaña(idTab, idVista) {
+    const tabDestino = document.getElementById(idTab);
+    const vistaDestino = document.getElementById(idVista);
+    if (!tabDestino || !vistaDestino) return;
+
+    // Si ya estamos en esa pestaña y no hay transición a medias, no re-animamos
+    if (tabDestino.classList.contains('active') && !vistaDestino.classList.contains('hidden')) {
+        return;
+    }
+
     window.playRetroSound('blip');
+    limpiarAnimacionPestana();
+
     ['tabGastos', 'tabCompra', 'tabLimpieza', 'tabRanking'].forEach(t => document.getElementById(t).classList.remove('active'));
-    ['vistaGastos', 'vistaCompra', 'vistaLimpieza', 'vistaRanking'].forEach(v => document.getElementById(v).classList.add('hidden'));
-    document.getElementById(idTab).classList.add('active'); 
-    document.getElementById(idVista).classList.remove('hidden');
+    tabDestino.classList.add('active');
+
+    const mostrarSoloDestino = () => {
+        ['vistaGastos', 'vistaCompra', 'vistaLimpieza', 'vistaRanking'].forEach(v => {
+            document.getElementById(v).classList.toggle('hidden', v !== idVista);
+        });
+    };
+
+    const cont = document.getElementById('vistasPrincipales');
+    if (!cont) {
+        mostrarSoloDestino();
+        return;
+    }
+
+    if (document.body.classList.contains('tema-apple')) {
+        // ESTILO APPLE LIQUID GLASS: láser rojo grabando la pantalla como metal (con punto focal y chispas)
+        mostrarSoloDestino();
+        void vistaDestino.offsetWidth;
+        vistaDestino.classList.add('glass-laser-reveal');
+
+        const overlay = document.createElement('div');
+        overlay.className = 'glass-laser-overlay';
+        const beam = document.createElement('div');
+        beam.className = 'glass-laser-beam';
+        const dist = Math.max(260, Math.min(cont.offsetHeight || 420, 680));
+        const ancho = cont.offsetWidth || 360;
+        beam.style.setProperty('--laser-dist', `${dist}px`);
+        beam.style.setProperty('--laser-width', `${ancho}px`);
+        overlay.appendChild(beam);
+
+        // Chispas incandescentes saltando a lo largo del recorrido del láser
+        const fragSparks = document.createDocumentFragment();
+        for (let i = 0; i < 12; i++) {
+            const sp = document.createElement('div');
+            sp.className = 'glass-laser-spark';
+            const fracY = (i + 0.5) / 12;
+            const posX = 10 + ((i * 29) % 80);
+            const sx = ((i % 2 === 0 ? 1 : -1) * (10 + (i * 5) % 18)).toFixed(0);
+            const sy = (-(10 + (i * 7) % 18)).toFixed(0);
+            sp.style.left = `${posX}%`;
+            sp.style.top = `${Math.round(fracY * dist)}px`;
+            sp.style.setProperty('--delay', `${Math.round(fracY * 260)}ms`);
+            sp.style.setProperty('--sx', `${sx}px`);
+            sp.style.setProperty('--sy', `${sy}px`);
+            fragSparks.appendChild(sp);
+        }
+        overlay.appendChild(fragSparks);
+        cont.appendChild(overlay);
+
+        tabTransitionCleanupTimer = setTimeout(() => {
+            limpiarAnimacionPestana();
+        }, 420);
+    } else {
+        // ESTILO RETRO: transición RPG clásico (estilo Pokémon / Game Boy) con 8 franjas alternas
+        const overlay = document.createElement('div');
+        overlay.className = 'retro-blocks-overlay';
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 8; i++) {
+            const stripe = document.createElement('div');
+            stripe.className = `retro-stripe ${i % 2 === 0 ? 'from-left' : 'from-right'}`;
+            stripe.style.setProperty('--delay', `${i * 10}ms`);
+            frag.appendChild(stripe);
+        }
+        overlay.appendChild(frag);
+        cont.appendChild(overlay);
+
+        tabTransitionSwapTimer = setTimeout(() => {
+            mostrarSoloDestino();
+            void vistaDestino.offsetWidth;
+            vistaDestino.classList.add('retro-tab-snap');
+        }, 175);
+
+        tabTransitionCleanupTimer = setTimeout(() => {
+            limpiarAnimacionPestana();
+        }, 440);
+    }
 }
 
 document.getElementById('tabGastos').addEventListener('click', () => activarPestaña('tabGastos', 'vistaGastos'));
@@ -1748,15 +1980,14 @@ document.getElementById('tabRanking').addEventListener('click', () => activarPes
 document.getElementById('btnAbrirGraficos').addEventListener('click', async () => { 
     window.playRetroSound('blip'); 
     window.scrollTo(0, 0); 
-    document.body.style.overflow = 'hidden'; 
-    document.getElementById('vistaGraficos').classList.remove('hidden'); 
+    abrirOverlayConHistorial('vistaGraficos');
     await asegurarChartJs();
     actualizarGraficos(); 
 });
-document.getElementById('btnCerrarGraficos').addEventListener('click', () => { window.playRetroSound('blip'); document.body.style.overflow = 'auto'; document.getElementById('vistaGraficos').classList.add('hidden'); });
+document.getElementById('btnCerrarGraficos').addEventListener('click', () => { window.playRetroSound('blip'); cerrarOverlayConHistorial('vistaGraficos'); });
 
-document.getElementById('btnAbrirTablon').addEventListener('click', () => { window.playRetroSound('blip'); window.scrollTo(0, 0); document.body.style.overflow = 'hidden'; document.getElementById('vistaTablon').classList.remove('hidden'); });
-document.getElementById('btnCerrarTablon').addEventListener('click', () => { window.playRetroSound('blip'); document.body.style.overflow = 'auto'; document.getElementById('vistaTablon').classList.add('hidden'); });
+document.getElementById('btnAbrirTablon').addEventListener('click', () => { window.playRetroSound('blip'); window.scrollTo(0, 0); abrirOverlayConHistorial('vistaTablon'); });
+document.getElementById('btnCerrarTablon').addEventListener('click', () => { window.playRetroSound('blip'); cerrarOverlayConHistorial('vistaTablon'); });
 
 // --- CENTRO DE AVISOS (BELL): SECCIÓN HISTORIAL Y SECCIÓN SOLICITUDES ---
 function activarSubtabCampana(modo) {
@@ -1796,8 +2027,13 @@ document.getElementById('subtabSolicitudes').addEventListener('click', () => {
 document.getElementById('btnAbrirHistorial').addEventListener('click', () => { 
     window.playRetroSound('blip'); 
     window.scrollTo(0, 0); 
-    document.body.style.overflow = 'hidden'; 
-    document.getElementById('vistaHistorial').classList.remove('hidden');
+    abrirOverlayConHistorial('vistaHistorial', () => {
+        if (unsubHistorial) {
+            unsubHistorial();
+            unsubHistorial = null;
+        }
+        verificarBadgeHistorial();
+    });
     if (idPisoActual) localStorage.setItem(`visto_hist_${idPisoActual}`, String(Date.now()));
 
     const misPendientes = solicitudesIntercambioCache.filter(s => s.destinatario === nombreUsuario && s.estado === 'pendiente').length;
@@ -1811,13 +2047,7 @@ document.getElementById('btnAbrirHistorial').addEventListener('click', () => {
 
 document.getElementById('btnCerrarHistorial').addEventListener('click', () => { 
     window.playRetroSound('blip'); 
-    document.body.style.overflow = 'auto'; 
-    document.getElementById('vistaHistorial').classList.add('hidden');
-    if (unsubHistorial) {
-        unsubHistorial();
-        unsubHistorial = null;
-    }
-    verificarBadgeHistorial();
+    cerrarOverlayConHistorial('vistaHistorial');
 });
 
 document.getElementById('btnVaciarHistorial').addEventListener('click', async () => {
@@ -2396,7 +2626,10 @@ function calcularBalancesYDeudas(gastos) {
                         <b style="color:${getColor(acreedor.nombre)};">${escapeHtml(acreedor.nombre)}</b>: 
                         <b style="color:var(--arcade-yellow); margin-left:3px;">${transfer.toFixed(2)}€</b>
                     </span>
-                    <button class="btn-bizum" onclick="registrarBizum('${escapeJsAttr(deudor.nombre)}', '${escapeJsAttr(acreedor.nombre)}', ${transfer})">BIZUM</button>
+                    <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+                        <button type="button" class="btn-wa-deuda" title="Recordar por WhatsApp" onclick="recordarDeudaWhatsapp('${escapeJsAttr(deudor.nombre)}', '${escapeJsAttr(acreedor.nombre)}', ${transfer})">💬</button>
+                        <button type="button" class="btn-bizum" onclick="registrarBizum('${escapeJsAttr(deudor.nombre)}', '${escapeJsAttr(acreedor.nombre)}', ${transfer})">BIZUM</button>
+                    </div>
                 </div>`;
             deudor.cantidad -= transfer; acreedor.cantidad -= transfer;
             if (deudor.cantidad < 0.01) i++; if (acreedor.cantidad < 0.01) j++;
@@ -2406,10 +2639,25 @@ function calcularBalancesYDeudas(gastos) {
     programarRankingGlobal();
 }
 
+window.recordarDeudaWhatsapp = function(deudor, acreedor, cantidad) {
+    window.playRetroSound('blip');
+    const importeStr = Number(cantidad).toFixed(2);
+    const msg = acreedor === nombreUsuario
+        ? `Ey ${deudor}! Recordatorio amistoso de Roomy: me debes ${importeStr}€ de los gastos del piso 💸 Cuando puedas me haces Bizum, ¡gracias!`
+        : `Ey ${deudor}! Recordatorio amistoso de Roomy: le debes ${importeStr}€ a ${acreedor} de los gastos del piso 💸`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+};
+
 window.registrarBizum = async function(deudor, acreedor, cantidad) {
     const seguro = await window.mostrarConfirmacion("Confirmar Bizum", `¿Confirmas que ${deudor} ha enviado ${cantidad.toFixed(2)}€ a ${acreedor}?`);
     if (!seguro) return;
     try {
+        // Comprobamos si con este Bizum quedan todas las cuentas del piso saldadas
+        const saldosSimulados = { ...ultimosBalances };
+        if (saldosSimulados[deudor] !== undefined) saldosSimulados[deudor] += parseFloat(cantidad);
+        if (saldosSimulados[acreedor] !== undefined) saldosSimulados[acreedor] -= parseFloat(cantidad);
+        const todoSaldado = Object.values(saldosSimulados).every(s => Math.abs(s) <= 0.02);
+
         await addDoc(collection(db, "grupos", idPisoActual, "gastos"), {
             concepto: `Pago por Bizum`,
             importe: parseFloat(cantidad),
@@ -2420,11 +2668,28 @@ window.registrarBizum = async function(deudor, acreedor, cantidad) {
             fecha: new Date().toISOString()
         });
         window.playRetroSound('coin_bizum');
+        if (todoSaldado) {
+            window.lanzarCelebracion();
+            window.mostrarToast("¡Todas las cuentas saldadas a 0.00€!", "🎉");
+        } else {
+            window.mostrarToast(`Bizum de ${cantidad.toFixed(2)}€ registrado`, "💸");
+        }
         registrarActividad(`**${deudor}** ha saldado una cuenta de ${cantidad.toFixed(2)}€ a **${acreedor}**.`, "🤝");
     } catch(e) { await window.mostrarAlerta("Error", "No se pudo registrar el pago."); }
 };
 
 // --- MÓDULO LISTA COMPRA ---
+window.anadirArticuloRapido = async function(articulo) {
+    if (!articulo || !idPisoActual) return;
+    window.playRetroSound('blip');
+    try {
+        await addDoc(collection(db, "grupos", idPisoActual, "compra"), { articulo: articulo, añadidoPor: nombreUsuario, fecha: new Date().toISOString() });
+        registrarActividad(`**${nombreUsuario}** añadió "${articulo}" a la lista de la compra.`, "🛒");
+        window.mostrarToast(`Añadido: ${articulo}`, "🛒");
+    } catch (e) {
+        await window.mostrarAlerta("Error", "No se pudo añadir el artículo.");
+    }
+};
 document.getElementById('btnAñadirArticulo').addEventListener('click', async () => {
     const input = document.getElementById('inputNuevoArticulo'); const articulo = input.value.trim();
     if (!articulo) return; input.value = '';
@@ -3069,6 +3334,8 @@ window.marcarLimpieza = async function(idZona, timestamp, esTarde = false, nombr
             }
         }
         window.playRetroSound('powerup');
+        window.lanzarCelebracion();
+        window.mostrarToast(`¡Limpieza confirmada: ${nombreZona}!`, esTarde ? "⚠️" : "✨");
         registrarActividad(`**${nombreUsuario}** confirmó la limpieza del ${nombreZona}.`, esTarde ? "⚠️" : "✨");
     } 
     catch (e) { await window.mostrarAlerta("Error", "No se pudo confirmar."); }
@@ -3633,14 +3900,12 @@ document.getElementById('btnAbrirIntercambio').addEventListener('click', async (
         destinatario: ""
     };
     renderPasoAsistenteSwap();
-    document.body.style.overflow = 'hidden';
-    document.getElementById('modalIntercambioOverlay').classList.remove('hidden');
+    reemplazarOverlayEnHistorial('vistaAjustes', 'modalIntercambioOverlay');
 });
 
 document.getElementById('btnCerrarIntercambio').addEventListener('click', () => {
     window.playRetroSound('blip');
-    document.body.style.overflow = 'auto';
-    document.getElementById('modalIntercambioOverlay').classList.add('hidden');
+    cerrarOverlayConHistorial('modalIntercambioOverlay');
 });
 
 // --- MODO VACACIONES: REUBICAR TODAS LAS TAREAS DE UN RANGO DE FECHAS ---
@@ -3811,14 +4076,12 @@ document.getElementById('btnAbrirVacaciones').addEventListener('click', async ()
 
     renderBannerVacacionesActivasEnModal();
     actualizarPreviewVacaciones();
-    document.body.style.overflow = 'hidden';
-    document.getElementById('modalVacacionesOverlay').classList.remove('hidden');
+    abrirOverlayConHistorial('modalVacacionesOverlay');
 });
 
 document.getElementById('btnCerrarVacaciones').addEventListener('click', () => {
     window.playRetroSound('blip');
-    document.body.style.overflow = 'auto';
-    document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+    cerrarOverlayConHistorial('modalVacacionesOverlay');
 });
 
 document.getElementById('vacacionesDesde').addEventListener('change', actualizarPreviewVacaciones);
@@ -3880,8 +4143,7 @@ document.getElementById('btnDeshacerVacaciones').addEventListener('click', async
             "↩️"
         );
 
-        document.body.style.overflow = 'auto';
-        document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+        cerrarOverlayConHistorial('modalVacacionesOverlay');
 
         const msgExtra = omitidasConfirmadas > 0
             ? `\n\n(${omitidasConfirmadas} tarea${omitidasConfirmadas > 1 ? 's' : ''} no se revirtió porque ya estaba confirmada como limpia.)`
@@ -3962,8 +4224,7 @@ document.getElementById('btnConfirmarVacaciones').addEventListener('click', asyn
             "🏖️"
         );
 
-        document.body.style.overflow = 'auto';
-        document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+        cerrarOverlayConHistorial('modalVacacionesOverlay');
         await window.mostrarAlerta("¡Vacaciones aplicadas!", `Se han reubicado tus ${cambiosVacacionesPendientes.length} tarea${cambiosVacacionesPendientes.length > 1 ? 's' : ''} automáticamente para después de tu vuelta. Puedes deshacerlo en cualquier momento desde el mismo botón.`);
     } catch (e) {
         console.error(e);
@@ -4150,8 +4411,7 @@ document.getElementById('btnSwapConfirmarPaso').addEventListener('click', async 
                 "🔄"
             );
 
-            document.body.style.overflow = 'auto';
-            document.getElementById('modalIntercambioOverlay').classList.add('hidden');
+            cerrarOverlayConHistorial('modalIntercambioOverlay');
             await window.mostrarAlerta("Solicitud enviada", `Se ha enviado la propuesta a ${swapState.destinatario}. Podrá aceptarla o rechazarla desde el icono de la campana (🔔).`);
         } catch (e) {
             console.error(e);
@@ -4388,7 +4648,190 @@ function cargarTablon(tablon) {
         qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(wifiString)}`;
         qrContainer.classList.remove('hidden');
     } else { qrContainer.classList.add('hidden'); }
+
+    const estadoIpEl = document.getElementById('estadoIpWifiTablon');
+    const btnLimpiarIp = document.getElementById('btnLimpiarIpsWifi');
+    const ips = obtenerListaIpsWifiPiso();
+    if (estadoIpEl) {
+        estadoIpEl.innerText = ips.length > 0
+            ? `📡 Detección automática por Wi-Fi: Activa (${ips.length} IP${ips.length > 1 ? 's' : ''} registrada${ips.length > 1 ? 's' : ''}) ✅`
+            : `📡 Detección automática por Wi-Fi: Sin configurar`;
+    }
+    if (btnLimpiarIp) {
+        btnLimpiarIp.classList.toggle('hidden', ips.length === 0);
+    }
 }
+
+// --- PRESENCIA EN EL PISO (100% AUTOMÁTICA POR IP PÚBLICA DEL WI-FI) ---
+let ultimaComprobacionIpMs = 0;
+
+function obtenerListaIpsWifiPiso() {
+    const lista = Array.isArray(datosGrupoCache.ips_wifi_piso) ? [...datosGrupoCache.ips_wifi_piso] : [];
+    if (datosGrupoCache.ip_wifi_piso && !lista.includes(datosGrupoCache.ip_wifi_piso)) {
+        lista.push(datosGrupoCache.ip_wifi_piso);
+    }
+    return lista.filter(Boolean);
+}
+
+async function obtenerIpPublicaActual() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+        const res = await fetch('https://api.ipify.org?format=json', { signal: controller.signal, cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = await res.json();
+        return data && data.ip ? String(data.ip).trim() : null;
+    } catch (e) {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function comprobarPresenciaPorIP(forzar = false) {
+    const ipsPiso = obtenerListaIpsWifiPiso();
+    if (!idPisoActual || !nombreUsuario || ipsPiso.length === 0) return null;
+    const ahora = Date.now();
+    if (!forzar && (ahora - ultimaComprobacionIpMs) < 180000) return null;
+
+    ultimaComprobacionIpMs = ahora;
+    const ipActual = await obtenerIpPublicaActual();
+    if (!ipActual) return null;
+
+    const nuevoEstado = ipsPiso.includes(ipActual) ? 'casa' : 'fuera';
+    const estados = datosGrupoCache.estados_presencia || {};
+    const miEstado = estados[nombreUsuario];
+
+    if (!miEstado || miEstado.estado !== nuevoEstado) {
+        try {
+            await updateDoc(doc(db, "grupos", idPisoActual), {
+                [`estados_presencia.${nombreUsuario}`]: {
+                    estado: nuevoEstado,
+                    actualizado: Date.now()
+                }
+            });
+        } catch (e) {}
+    }
+    return nuevoEstado;
+}
+
+function formatearHaceTiempo(ts) {
+    if (!ts) return 'Sin registros';
+    const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    if (diffMin < 1) return 'Ahora mismo';
+    if (diffMin < 60) return `Hace ${diffMin} min`;
+    const diffH = Math.floor(diffMin / 60);
+    if (diffH < 24) return `Hace ${diffH} h`;
+    const diffD = Math.floor(diffH / 24);
+    return `Hace ${diffD} día${diffD > 1 ? 's' : ''}`;
+}
+
+function renderBarraPresencia() {
+    const cont = document.getElementById('listaPresenciaMaster');
+    if (!cont) return;
+    const ipsPiso = obtenerListaIpsWifiPiso();
+    const estados = datosGrupoCache.estados_presencia || {};
+    if (ipsPiso.length === 0 && Object.keys(estados).length === 0) {
+        cont.innerHTML = '<p style="color:var(--text-muted); text-align:center; font-size:0.82em; margin:0;">Registra el Wi-Fi en 📌 Base Info o inicia el monitor del PC para ver la presencia automática.</p>';
+        return;
+    }
+
+    let html = '';
+
+    participantesGrupo.forEach(p => {
+        const esYo = p === nombreUsuario;
+        const info = estados[p];
+        const tieneDato = !!(info && info.estado);
+        const enCasa = tieneDato && info.estado === 'casa';
+        const dotColor = !tieneDato ? '#555b7a' : (enCasa ? '#30d158' : '#86868b');
+        const textoEst = !tieneDato ? 'Sin datos' : (enCasa ? '🏠 En casa' : '✈️ Fuera');
+        const colorEst = !tieneDato ? 'var(--text-muted)' : (enCasa ? 'var(--arcade-green)' : 'var(--text-muted)');
+        const hace = info && info.actualizado ? formatearHaceTiempo(info.actualizado) : 'Aún no ha abierto la app';
+
+        html += `
+            <div class="manual-split-row">
+                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                    <span class="presencia-dot" style="background:${dotColor};"></span>
+                    <div>
+                        <span style="color:${getColor(p)}; font-weight:700;">${getAvatar(p)} ${escapeHtml(p)}</span>
+                        <small style="display:block; color:var(--text-muted); font-size:0.74em;">${hace}</small>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:0.82em; font-weight:700; color:${colorEst};">${textoEst}</span>
+                    ${esYo ? `<button type="button" class="btn-secundario" style="width:auto; margin:0; padding:5px 7px; font-size:9px;" title="Recomprobar mi Wi-Fi" onclick="refrescarMiPresenciaWifi()">🔄</button>` : ''}
+                </div>
+            </div>`;
+    });
+
+    cont.innerHTML = html;
+}
+
+window.refrescarMiPresenciaWifi = async function() {
+    window.playRetroSound('blip');
+    window.mostrarToast("Comprobando Wi-Fi del piso...", "📡");
+    const est = await comprobarPresenciaPorIP(true);
+    if (!est) {
+        window.mostrarToast("No se pudo comprobar tu conexión", "⚠️");
+        return;
+    }
+    window.mostrarToast(est === 'casa' ? "Conectado al Wi-Fi: En casa" : "Fuera del Wi-Fi del piso", est === 'casa' ? "🏠" : "✈️");
+};
+
+window.registrarWifiPisoActual = async function() {
+    if (!idPisoActual) return;
+    window.playRetroSound('blip');
+    window.mostrarToast("Detectando IP del Wi-Fi actual...", "📶");
+    const ip = await obtenerIpPublicaActual();
+    if (!ip) {
+        return await window.mostrarAlerta("Error de red", "No se pudo detectar la IP actual. Comprueba tu conexión a Internet.");
+    }
+    try {
+        const actuales = obtenerListaIpsWifiPiso();
+        const yaEstaba = actuales.includes(ip);
+        const nuevasIps = yaEstaba ? actuales : [...actuales, ip];
+
+        await updateDoc(doc(db, "grupos", idPisoActual), {
+            ips_wifi_piso: nuevasIps,
+            ip_wifi_piso: ip,
+            [`estados_presencia.${nombreUsuario}`]: {
+                estado: 'casa',
+                actualizado: Date.now()
+            }
+        });
+        ultimaComprobacionIpMs = Date.now();
+        window.playRetroSound('powerup');
+        window.mostrarToast(yaEstaba ? "Este Wi-Fi ya estaba registrado ✅" : `Wi-Fi registrado (${nuevasIps.length} IP${nuevasIps.length > 1 ? 's' : ''}) ✅`, "📡");
+        if (!yaEstaba) {
+            registrarActividad(`📡 **${nombreUsuario}** registró un Wi-Fi del piso para presencia automática.`, "📡");
+        }
+    } catch (e) {
+        await window.mostrarAlerta("Error", "No se pudo guardar el Wi-Fi del piso.");
+    }
+};
+
+document.getElementById('btnGuardarIpWifi').addEventListener('click', () => window.registrarWifiPisoActual());
+
+document.getElementById('btnLimpiarIpsWifi').addEventListener('click', async () => {
+    const seguro = await window.mostrarConfirmacion("Borrar Wi-Fis registrados", "¿Seguro que quieres borrar las IPs guardadas del Wi-Fi del piso? (Podrás volver a registrar el Wi-Fi actual en cualquier momento).");
+    if (!seguro) return;
+    try {
+        await updateDoc(doc(db, "grupos", idPisoActual), {
+            ips_wifi_piso: deleteField(),
+            ip_wifi_piso: deleteField()
+        });
+        window.playRetroSound('hit');
+        window.mostrarToast("Wi-Fis registrados eliminados", "🗑️");
+    } catch (e) {
+        await window.mostrarAlerta("Error", "No se pudieron borrar las IPs.");
+    }
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && idPisoActual && nombreUsuario) {
+        comprobarPresenciaPorIP(false);
+    }
+});
 
 document.getElementById('btnEditarTablon').addEventListener('click', () => { window.playRetroSound('blip'); document.getElementById('tablonDisplay').classList.add('hidden'); document.getElementById('tablonForm').classList.remove('hidden'); });
 document.getElementById('btnCancelarTablon').addEventListener('click', () => { window.playRetroSound('blip'); document.getElementById('tablonForm').classList.add('hidden'); document.getElementById('tablonDisplay').classList.remove('hidden'); });
@@ -4405,12 +4848,12 @@ document.getElementById('btnGuardarTablon').addEventListener('click', async () =
 
 document.getElementById('btnCopiarIban').addEventListener('click', async () => {
     const iban = document.getElementById('displayIban').innerText; if(iban === "No configurado") return;
-    try { await navigator.clipboard.writeText(iban); window.playRetroSound('blip'); await window.mostrarAlerta("Copiado", "IBAN copiado al portapapeles."); } catch (e) { await window.mostrarAlerta("Copia manual", iban); }
+    try { await navigator.clipboard.writeText(iban); window.playRetroSound('blip'); window.mostrarToast("IBAN copiado al portapapeles", "📋"); } catch (e) { await window.mostrarAlerta("Copia manual", iban); }
 });
 
 document.getElementById('btnCopiarWifi').addEventListener('click', async () => {
     const pass = document.getElementById('displayWifiPass').innerText; if(pass === "-" || pass === "Sin contraseña") return;
-    try { await navigator.clipboard.writeText(pass); window.playRetroSound('blip'); await window.mostrarAlerta("Copiado", "Contraseña copiada al portapapeles."); } catch (e) { await window.mostrarAlerta("Contraseña", pass); }
+    try { await navigator.clipboard.writeText(pass); window.playRetroSound('blip'); window.mostrarToast("Contraseña Wi-Fi copiada", "📶"); } catch (e) { await window.mostrarAlerta("Contraseña", pass); }
 });
 
 // --- MÓDULO RANKING + NIVELES RPG CON DEBOUNCE ---
@@ -4622,12 +5065,37 @@ function generarRankingGlobal() {
     let html = "";
     let usuariosOrdenados = [...usuarios].sort((a, b) => b.xp - a.xp);
 
+    // Celebración si el usuario actual acaba de subir de nivel
+    const miStat = stats[nombreUsuario];
+    if (miStat && idPisoActual) {
+        const keyLvl = `roomy_lvl_${idPisoActual}_${nombreUsuario}`;
+        const prevLvl = Number(localStorage.getItem(keyLvl) || 0);
+        if (prevLvl > 0 && miStat.lvl > prevLvl) {
+            window.lanzarCelebracion();
+            window.mostrarToast(`¡Subiste a LVL ${miStat.lvl}!`, "🏆");
+        }
+        localStorage.setItem(keyLvl, String(miStat.lvl));
+    }
+
     usuariosOrdenados.forEach(u => {
         let a = asignaciones[u.nombre];
         if (!a) return;
         let xpProgreso = u.xp % 100;
         let warningBadge = ultimosStrikes[a.nombre] > 0 ? `<span style="font-family: var(--font-pixel); font-size: 0.45em; display: inline-block; background: #ff0055; color: #fff; padding: 3px 6px; border-radius: 2px; vertical-align: middle; margin-left: 4px;">🚨 ${ultimosStrikes[a.nombre]} FALTA${ultimosStrikes[a.nombre]>1?'S':''}</span>` : '';
         let lvlBadge = `<span style="font-family: var(--font-pixel); font-size: 0.48em; display: inline-block; background: #1e2238; color: var(--arcade-yellow); border: 1px solid var(--arcade-yellow); padding: 2px 5px; border-radius: 2px; vertical-align: middle; margin-left: 6px;">LVL ${u.lvl}</span>`;
+
+        // Medallas / Logros desbloqueables según estadísticas reales
+        const medallas = [];
+        if (u.limpiezasATiempo >= 3 && u.strikes === 0) medallas.push({ ico: '🧼', txt: 'Impecable' });
+        if (u.limpiezasATiempo >= 5) medallas.push({ ico: '🔥', txt: 'Constante' });
+        if (u.numBizums >= 2) medallas.push({ ico: '⚡', txt: 'Pagador Exprés' });
+        if (u.numTickets >= 5) medallas.push({ ico: '🧾', txt: 'Tesorero' });
+        if (Math.abs(u.saldo) <= 0.02 && (u.pagado > 0 || u.numBizums > 0)) medallas.push({ ico: '⚖️', txt: 'Al Día' });
+        if (u.lvl >= 3 && u.strikes === 0) medallas.push({ ico: '⭐', txt: 'Veterano' });
+
+        const medallasHTML = medallas.length > 0
+            ? `<div class="medallas-row">${medallas.map(m => `<span class="medalla-badge">${m.ico} ${m.txt}</span>`).join('')}</div>`
+            : '';
         
         html += `
             <div style="background: #090a10; border-radius: 4px; padding: 12px 14px; margin-bottom: 10px; display: flex; align-items: center; border: 2px solid #262b44; border-left: 5px solid ${getColor(a.nombre)};">
@@ -4637,6 +5105,7 @@ function generarRankingGlobal() {
                         <span style="color:${getColor(a.nombre)}">${getAvatar(a.nombre)}</span> ${escapeHtml(a.nombre)} ${lvlBadge} ${warningBadge}
                     </div>
                     <div style="font-size: 0.85em; color: var(--text-muted); line-height: 1.3;">${a.desc}</div>
+                    ${medallasHTML}
                     <div class="xp-bar-container">
                         <div class="xp-bar-fill" style="width: ${xpProgreso}%;"></div>
                     </div>

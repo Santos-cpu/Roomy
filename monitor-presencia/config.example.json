@@ -1,0 +1,10 @@
+{
+  "projectId": "piso-app-11882",
+  "idPiso": "piso-XXXXXX",
+  "intervaloSegundos": 90,
+  "minutosCortesiaFuera": 12,
+  "dispositivos": {
+    "Diego": ["aa-bb-cc-dd-ee-ff"],
+    "Sergio": ["11-22-33-44-55-66"]
+  }
+}
