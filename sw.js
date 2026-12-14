@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roomy-v2.32-fast';
+const CACHE_NAME = 'roomy-v2.33-fast';
 const ASSETS = [
     './',
     './index.html',
