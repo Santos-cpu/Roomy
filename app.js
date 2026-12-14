@@ -1,7 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
-import { getFirestore, doc, setDoc, getDoc, collection, addDoc, query, orderBy, updateDoc, deleteDoc, onSnapshot, limit, getDocs, deleteField } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+import { getFirestore, doc, setDoc, getDoc, collection, addDoc, query, orderBy, updateDoc, deleteDoc, onSnapshot, limit, getDocs, deleteField, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { enableIndexedDbPersistence, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
-import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-messaging.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCGWAqi1MKJrlLNiCOIEztMu5qrNGbGtMA",
@@ -23,10 +22,8 @@ enableIndexedDbPersistence(db).catch((err) => {
     }
 });
 
-const messaging = getMessaging(app);
-
-// PIN SECRETO PARA ENTRAR AL PANEL MAESTRO
-const MASTER_PIN = "2026";
+// PIN POR DEFECTO PARA ENTRAR AL PANEL MAESTRO (puede sobreescribirse en Firestore en grupos/{id}.master_pin)
+const MASTER_PIN_DEFAULT = "2026";
 // IDENTIFICADOR DE VERSIÓN PARA EL POPUP DE NOVEDADES
 const PATCH_VERSION = "v2.0_retro";
 
@@ -34,19 +31,38 @@ const EMOJIS_BASE = ["🦊", "🐼", "🐵", "🐶", "🐱", "🐯", "🐨", "�
 const COLORES_HEX_BASE = ["#ff453a", "#ff9f0a", "#ffd60a", "#32d74b", "#66d4cf", "#0a84ff", "#bf5af2", "#ff375f", "#a2845e", "#86868b"];
 const NOMBRES_MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
-async function activarNotificacionesPush() {
-    try {
-        const permiso = await Notification.requestPermission();
-        if (permiso === 'granted') {
-            const token = await getToken(messaging, { vapidKey: "BMwN91jpJDw5pzlQB2syEMaK0ooR7893Dv880j2LRKM4ENlZES0cSLjot2M08vIq7qxGC9ZwIud8uySMBGXcZfs" });
-            if (token) {
-                await setDoc(doc(db, "grupos", idPisoActual, "tokens_push", nombreUsuario), {
-                    token: token,
-                    actualizado: new Date().toISOString()
-                });
-            }
-        }
-    } catch (error) { console.log("Notificaciones bloqueadas o no soportadas en este navegador."); }
+// Helpers de seguridad para escapar HTML y cadenas dentro de atributos JS/onclick
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function escapeJsAttr(str) {
+    return escapeHtml(
+        String(str ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r?\n/g, ' ')
+    );
+}
+
+// Helper seguro para ejecutar operaciones en batches de máximo 400 (Firestore limita a 500)
+async function ejecutarBatchSeguro(operaciones) {
+    const CHUNK = 400;
+    for (let i = 0; i < operaciones.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        const trozo = operaciones.slice(i, i + CHUNK);
+        trozo.forEach(op => {
+            if (op.type === 'update') batch.update(op.ref, op.data);
+            else if (op.type === 'delete') batch.delete(op.ref);
+            else if (op.type === 'set') batch.set(op.ref, op.data, op.options || {});
+        });
+        await batch.commit();
+    }
 }
 
 let participantesGrupo = [];
@@ -79,6 +95,9 @@ let mostrarTodosGastos = false;
 let historialGastosOculto = localStorage.getItem('historialGastosOculto') === 'true';
 let rankingDebounceTimer = null;
 let chartJsCargado = false;
+let grupoCargado = false;
+let limpiezaCargada = false;
+let congelandoEnProgreso = false;
 
 let chartMisGastosObj = null;
 let chartPisoGastosObj = null;
@@ -89,6 +108,34 @@ let cacheSimulacionTurnos = {
     maxTsCalculado: 0,
     porSemana: {}
 };
+
+function desuscribirListenersPiso() {
+    if (unsubGrupo) { unsubGrupo(); unsubGrupo = null; }
+    if (unsubGastos) { unsubGastos(); unsubGastos = null; }
+    if (unsubCompra) { unsubCompra(); unsubCompra = null; }
+    if (unsubLimpieza) { unsubLimpieza(); unsubLimpieza = null; }
+    if (unsubHistorial) { unsubHistorial(); unsubHistorial = null; }
+    if (unsubSolicitudes) { unsubSolicitudes(); unsubSolicitudes = null; }
+}
+
+function resetearEstadoPisoEnMemoria() {
+    participantesGrupo = [];
+    creadorGrupo = "";
+    zonasLimpiezaCache = [];
+    solicitudesIntercambioCache = [];
+    datosGrupoCache = {};
+    ultimosGastos = [];
+    ultimosBalances = {};
+    strikesAutomaticos = {};
+    ultimosStrikes = {};
+    window.avataresGrupo = {};
+    window.coloresGrupo = {};
+    window.ajustesFaltasGrupo = {};
+    grupoCargado = false;
+    limpiezaCargada = false;
+    congelandoEnProgreso = false;
+    cacheSimulacionTurnos = { firma: "", maxTsCalculado: 0, porSemana: {} };
+}
 
 // Estado del Asistente de Intercambio de Tareas (4 pasos)
 let swapState = {
@@ -117,7 +164,27 @@ async function asegurarChartJs() {
 
 // --- SINTETIZADOR 8-BITS (SOLO TAREAS Y BIZUM) + VIBRACIÓN HÁPTICA ---
 let sonidoActivo = localStorage.getItem('sonido8Bit') !== 'OFF';
+let temaActual = localStorage.getItem('temaRoomy') === 'apple' ? 'apple' : 'retro';
 let audioCtx = null;
+
+function aplicarTemaVisual(tema = temaActual) {
+    temaActual = tema === 'apple' ? 'apple' : 'retro';
+    const esApple = temaActual === 'apple';
+    document.body.classList.toggle('tema-apple', esApple);
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', esApple ? '#060913' : '#0b0c14');
+
+    const icono = document.getElementById('iconoToggleTema');
+    const texto = document.getElementById('textoToggleTema');
+    if (icono && texto) {
+        icono.innerText = esApple ? '🍏' : '🕹️';
+        texto.innerText = esApple ? 'Tema: Estilo Apple' : 'Tema: Estilo Retro';
+    }
+}
+
+// Aplicamos el tema guardado nada más cargar el script para evitar parpadeos
+aplicarTemaVisual(temaActual);
 
 function actualizarTextoBotonSonido() {
     const icono = document.getElementById('iconoToggleSonido');
@@ -447,6 +514,7 @@ const pantallaMisPisos = document.getElementById('pantallaMisPisos');
 const pantallaDashboard = document.getElementById('pantallaDashboard');
 
 async function iniciarApp() {
+    aplicarTemaVisual(temaActual);
     actualizarTextoBotonSonido();
     actualizarVisibilidadHistorialGastos();
     const urlParams = new URLSearchParams(window.location.search);
@@ -769,10 +837,11 @@ function unirseYGuardar(nombre, id, nombrePiso) {
 }
 
 async function mostrarDashboard(nombre, id) {
+    resetearEstadoPisoEnMemoria();
     pantallaDashboard.classList.remove('hidden');
     if (unsubGrupo) unsubGrupo();
 
-    unsubGrupo = onSnapshot(doc(db, "grupos", id), (docSnap) => {
+    unsubGrupo = onSnapshot(doc(db, "grupos", id), async (docSnap) => {
         if (docSnap.exists()) {
             const datos = docSnap.data();
             datosGrupoCache = datos;
@@ -781,10 +850,24 @@ async function mostrarDashboard(nombre, id) {
             window.ajustesFaltasGrupo = datos.ajustes_faltas || {};
             creadorGrupo = datos.creador || "";
             participantesGrupo = datos.participantes || [];
+            grupoCargado = true;
             parcheLogRegistradoEnGrupo = (datos.parche_notificado === PATCH_VERSION);
+
+            // Si el nombre guardado en localStorage ya no existe (p.ej. otro compañero lo renombró o quitó), pedir elegir perfil
+            if (participantesGrupo.length > 0 && !participantesGrupo.includes(nombreUsuario)) {
+                desuscribirListenersPiso();
+                localStorage.removeItem('ultimoPisoActivo');
+                resetearEstadoPisoEnMemoria();
+                document.getElementById('pantallaDashboard').classList.add('hidden');
+                document.body.classList.add('pantalla-centrada');
+                document.getElementById('pantallaUnirse').classList.remove('hidden');
+                await cargarPantallaUnirse(id);
+                await window.mostrarAlerta("Perfil actualizado", "Tu nombre anterior ya no aparece en este piso (puede que se haya renombrado). Elige tu perfil actual para continuar.");
+                return;
+            }
             
             document.getElementById('tituloDashboard').innerText = datos.nombre_piso;
-            document.getElementById('nombreUsuarioActual').innerHTML = `${getAvatar(nombreUsuario)} <span style="color: ${getColor(nombreUsuario)}; font-weight: bold;">${nombreUsuario}</span>`;
+            document.getElementById('nombreUsuarioActual').innerHTML = `${getAvatar(nombreUsuario)} <span style="color: ${getColor(nombreUsuario)}; font-weight: bold;">${escapeHtml(nombreUsuario)}</span>`;
             
             const btnMaster = document.getElementById('btnAbrirMaster');
             if (btnMaster) {
@@ -794,6 +877,7 @@ async function mostrarDashboard(nombre, id) {
 
             verificarBadgeHistorial(datos);
             cargarTablon(datos.tablon || { wifi_nombre: "", wifi_pass: "", iban: "", notas: "" });
+            actualizarEstadoBotonVacaciones();
             recalcularStrikesTotales();
             calcularBalancesYDeudas(ultimosGastos);
             if (!document.getElementById('vistaInquilinos').classList.contains('hidden')) {
@@ -808,7 +892,6 @@ async function mostrarDashboard(nombre, id) {
     cargarListaLimpieza();
     cargarListaCompra();
     cargarSolicitudesIntercambio();
-    activarNotificacionesPush();
 }
 
 // --- LÓGICA DEL MENÚ DE PAUSA / PERFIL DESPLEGABLE ---
@@ -832,6 +915,14 @@ document.getElementById('btnToggleSonido').addEventListener('click', (e) => {
     localStorage.setItem('sonido8Bit', sonidoActivo ? 'ON' : 'OFF');
     actualizarTextoBotonSonido();
     if (sonidoActivo) window.playRetroSound('blip');
+});
+
+document.getElementById('btnToggleTema').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const nuevoTema = temaActual === 'apple' ? 'retro' : 'apple';
+    localStorage.setItem('temaRoomy', nuevoTema);
+    aplicarTemaVisual(nuevoTema);
+    window.playRetroSound('blip');
 });
 
 // --- GESTIÓN DE INQUILINOS (AÑADIR, RENOMBRAR Y QUITAR) ---
@@ -864,13 +955,13 @@ function renderGestionInquilinos() {
             <div class="manual-split-row">
                 <div style="min-width: 0; flex: 1; padding-right: 8px;">
                     <span style="color: ${getColor(p)}; font-weight: 700; font-size: 1.05em;">
-                        ${getAvatar(p)} ${p} ${esYo ? '<small style="color:var(--arcade-yellow);">(Tú)</small>' : ''}
+                        ${getAvatar(p)} ${escapeHtml(p)} ${esYo ? '<small style="color:var(--arcade-yellow);">(Tú)</small>' : ''}
                     </span>
                     <small style="display: block; color: var(--text-muted); font-size: 0.78em;">${infoSaldo}</small>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
-                    <button type="button" class="btn-secundario btn-master-ctrl" title="Cambiar nombre" onclick="renombrarInquilinoPiso('${p.replace(/'/g, "\\'")}')">✏️</button>
-                    <button type="button" class="btn-master-ctrl" style="background: var(--arcade-red); color: #fff;" title="Quitar del piso" onclick="eliminarInquilinoPiso('${p.replace(/'/g, "\\'")}')">🗑️</button>
+                    <button type="button" class="btn-secundario btn-master-ctrl" title="Cambiar nombre" onclick="renombrarInquilinoPiso('${escapeJsAttr(p)}')">✏️</button>
+                    <button type="button" class="btn-master-ctrl" style="background: var(--arcade-red); color: #fff;" title="Quitar del piso" onclick="eliminarInquilinoPiso('${escapeJsAttr(p)}')">🗑️</button>
                 </div>
             </div>`;
     });
@@ -922,7 +1013,7 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
     }
 
     try {
-        const batch = writeBatch(db);
+        const operaciones = [];
         const grupoRef = doc(db, "grupos", idPisoActual);
 
         const nuevosParticipantes = participantesGrupo.map(p => p === nombreViejo ? nuevoNombre : p);
@@ -941,15 +1032,32 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
             nuevosAjustesFaltas[nuevoNombre] = nuevosAjustesFaltas[nombreViejo];
             delete nuevosAjustesFaltas[nombreViejo];
         }
+        const nuevasVacacionesActivas = { ...(datosGrupoCache.vacaciones_activas || {}) };
+        if (nuevasVacacionesActivas[nombreViejo]) {
+            nuevasVacacionesActivas[nuevoNombre] = nuevasVacacionesActivas[nombreViejo];
+            delete nuevasVacacionesActivas[nombreViejo];
+        }
+        Object.keys(nuevasVacacionesActivas).forEach(u => {
+            const vac = nuevasVacacionesActivas[u];
+            if (vac && Array.isArray(vac.cambios)) {
+                vac.cambios = vac.cambios.map(c => ({
+                    ...c,
+                    sustituto: c.sustituto === nombreViejo ? nuevoNombre : c.sustituto,
+                    prevOrigen: c.prevOrigen === nombreViejo ? nuevoNombre : c.prevOrigen,
+                    prevDestino: c.prevDestino === nombreViejo ? nuevoNombre : c.prevDestino
+                }));
+            }
+        });
 
         const updateGrupoObj = {
             participantes: nuevosParticipantes,
             avatares: nuevosAvatares,
             colores: nuevosColores,
-            ajustes_faltas: nuevosAjustesFaltas
+            ajustes_faltas: nuevosAjustesFaltas,
+            vacaciones_activas: nuevasVacacionesActivas
         };
         if (creadorGrupo === nombreViejo) updateGrupoObj.creador = nuevoNombre;
-        batch.update(grupoRef, updateGrupoObj);
+        operaciones.push({ type: 'update', ref: grupoRef, data: updateGrupoObj });
 
         ultimosGastos.forEach(g => {
             let cambiado = false;
@@ -976,7 +1084,7 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
                 const gastoRef = doc(db, "grupos", idPisoActual, "gastos", g.id);
                 const objGasto = { pagador: nuevoPagador, involucrados: nuevosInv, concepto: nuevoConcepto };
                 if (nuevoReceptor !== undefined) objGasto.receptor = nuevoReceptor;
-                batch.update(gastoRef, objGasto);
+                operaciones.push({ type: 'update', ref: gastoRef, data: objGasto });
             }
         });
 
@@ -1027,18 +1135,48 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
 
             if (cambiado) {
                 const zonaRef = doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id);
-                batch.update(zonaRef, {
-                    responsables: nuevosResp,
-                    semanas_hechas: nuevasHechas,
-                    var_votos: nuevosVar,
-                    anclas_turno: nuevasAnclas,
-                    permutas_semana: nuevasPermutas,
-                    asignaciones_semana: nuevasAsignaciones
+                operaciones.push({
+                    type: 'update',
+                    ref: zonaRef,
+                    data: {
+                        responsables: nuevosResp,
+                        semanas_hechas: nuevasHechas,
+                        var_votos: nuevosVar,
+                        anclas_turno: nuevasAnclas,
+                        permutas_semana: nuevasPermutas,
+                        asignaciones_semana: nuevasAsignaciones
+                    }
                 });
             }
         });
 
-        await batch.commit();
+        // Actualizar también solicitudes de intercambio pendientes
+        solicitudesIntercambioCache.forEach(sol => {
+            const updSol = {};
+            if (sol.solicitante === nombreViejo) updSol.solicitante = nuevoNombre;
+            if (sol.destinatario === nombreViejo) updSol.destinatario = nuevoNombre;
+            if (Object.keys(updSol).length > 0) {
+                operaciones.push({
+                    type: 'update',
+                    ref: doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id),
+                    data: updSol
+                });
+            }
+        });
+
+        // Actualizar también lista de la compra
+        const compraSnap = await getDocs(collection(db, "grupos", idPisoActual, "compra"));
+        compraSnap.forEach(d => {
+            if (d.data().añadidoPor === nombreViejo) {
+                operaciones.push({
+                    type: 'update',
+                    ref: doc(db, "grupos", idPisoActual, "compra", d.id),
+                    data: { añadidoPor: nuevoNombre }
+                });
+            }
+        });
+
+        await ejecutarBatchSeguro(operaciones);
 
         if (nombreUsuario === nombreViejo) {
             nombreUsuario = nuevoNombre;
@@ -1047,7 +1185,7 @@ window.renombrarInquilinoPiso = async function(nombreViejo) {
                 pLocal.nombreUsuario = nuevoNombre;
                 localStorage.setItem('misPisos_v2', JSON.stringify(misPisos));
             }
-            document.getElementById('nombreUsuarioActual').innerHTML = `${getAvatar(nombreUsuario)} <span style="color: ${getColor(nombreUsuario)}; font-weight: bold;">${nombreUsuario}</span>`;
+            document.getElementById('nombreUsuarioActual').innerHTML = `${getAvatar(nombreUsuario)} <span style="color: ${getColor(nombreUsuario)}; font-weight: bold;">${escapeHtml(nombreUsuario)}</span>`;
         }
 
         window.playRetroSound('blip');
@@ -1075,29 +1213,35 @@ window.eliminarInquilinoPiso = async function(nombreBorrar) {
     if (!seguro) return;
 
     try {
-        const batch = writeBatch(db);
+        const operaciones = [];
         const nuevosParticipantes = participantesGrupo.filter(p => p !== nombreBorrar);
 
-        batch.update(doc(db, "grupos", idPisoActual), {
-            participantes: nuevosParticipantes
+        operaciones.push({
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual),
+            data: { participantes: nuevosParticipantes }
         });
 
         zonasLimpiezaCache.forEach(z => {
             if ((z.responsables || []).includes(nombreBorrar)) {
                 const filtrados = z.responsables.filter(r => r !== nombreBorrar);
                 if (filtrados.length > 0) {
-                    batch.update(doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id), {
-                        responsables: filtrados
+                    operaciones.push({
+                        type: 'update',
+                        ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id),
+                        data: { responsables: filtrados }
                     });
                 }
             }
         });
 
-        await batch.commit();
+        await ejecutarBatchSeguro(operaciones);
         window.playRetroSound('hit');
         registrarActividad(`**${nombreUsuario}** quitó a "${nombreBorrar}" de la lista de inquilinos.`, "👋");
 
         if (nombreBorrar === nombreUsuario) {
+            desuscribirListenersPiso();
+            resetearEstadoPisoEnMemoria();
             document.body.style.overflow = 'auto';
             document.getElementById('vistaInquilinos').classList.add('hidden');
             document.getElementById('pantallaDashboard').classList.add('hidden');
@@ -1118,7 +1262,8 @@ document.getElementById('btnAbrirMaster').addEventListener('click', async () => 
     const pinIntroducido = await window.mostrarPrompt("👑 ACCESO MAESTRO", "Introduce tu PIN secreto de administrador:");
     if (pinIntroducido === null) return;
 
-    if (pinIntroducido.trim() !== MASTER_PIN) {
+    const pinEsperado = String(datosGrupoCache.master_pin || MASTER_PIN_DEFAULT);
+    if (pinIntroducido.trim() !== pinEsperado) {
         window.playRetroSound('hit');
         return await window.mostrarAlerta("Acceso Denegado", "PIN incorrecto.");
     }
@@ -1160,10 +1305,8 @@ window.anularTareaSemanaActual = async function(idZona, nombreZona, responsable)
     const tsActual = obtenerLunes(new Date());
     try {
         const updateObj = {
-            [`semanas_hechas.${tsActual}`]: deleteField(),
-            [`semanas_hechas.${tsActual - 3600000}`]: deleteField(),
-            [`semanas_hechas.${tsActual + 3600000}`]: deleteField(),
-            [`var_votos.${tsActual}`]: deleteField()
+            ...construirBorradoClavesSemana('semanas_hechas', tsActual),
+            ...construirBorradoClavesSemana('var_votos', tsActual)
         };
         await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), updateObj);
         window.playRetroSound('hit');
@@ -1222,7 +1365,7 @@ function poblarSemanasYResponsablesMaster() {
         const freq = zonaObj.frecuencia || 1;
         const tsBase = obtenerLunes(new Date(zonaObj.fecha_base));
         const semDiff = Math.round((tsLunes - tsBase) / 604800000);
-        if (semDiff >= 0 && semDiff % freq !== 0) continue;
+        if (semDiff < 0 || semDiff % freq !== 0) continue;
 
         const dLun = new Date(tsLunes);
         const dDom = new Date(sumarDiasCalendario(tsLunes, 6));
@@ -1291,43 +1434,80 @@ document.getElementById('btnMasterGuardarTurno').addEventListener('click', async
     btn.innerText = "APLICANDO...";
 
     try {
+        const tsHoy = obtenerLunes(new Date());
+        const claveSemana = formatearClaveSemana(tsSemana);
+        const claveHoy = formatearClaveSemana(tsHoy);
+
         const nuevasAnclas = { ...(zonaObj.anclas_turno || {}) };
         const nuevasPrios = { ...(zonaObj.anclas_prio || {}) };
         const nuevasPermutas = { ...(zonaObj.permutas_semana || {}) };
         const nuevasAsignaciones = { ...(zonaObj.asignaciones_semana || {}) };
 
-        Object.keys(nuevasAnclas).forEach(tsKey => {
-            if (Number(tsKey) >= tsSemana) {
-                delete nuevasAnclas[tsKey];
-                delete nuevasPrios[tsKey];
+        Object.keys(nuevasAnclas).forEach(k => {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && tk >= tsSemana) {
+                delete nuevasAnclas[k];
+                delete nuevasPrios[k];
             }
         });
-        Object.keys(nuevasAsignaciones).forEach(tsKey => {
-            if (Number(tsKey) >= tsSemana) {
-                delete nuevasAsignaciones[tsKey];
+        Object.keys(nuevasAsignaciones).forEach(k => {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && tk >= tsSemana) {
+                delete nuevasAsignaciones[k];
             }
         });
-        delete nuevasPermutas[tsSemana];
+        Object.keys(nuevasPermutas).forEach(k => {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && formatearClaveSemana(tk) === claveSemana) {
+                delete nuevasPermutas[k];
+            }
+        });
 
-        nuevasAnclas[tsSemana] = nuevoResp;
-        nuevasPrios[tsSemana] = Date.now();
-        if (tsSemana <= obtenerLunes(new Date())) {
-            nuevasAsignaciones[tsSemana] = nuevoResp;
+        nuevasAnclas[claveSemana] = nuevoResp;
+        nuevasPrios[claveSemana] = Date.now();
+        if (claveSemana <= claveHoy) {
+            nuevasAsignaciones[claveSemana] = nuevoResp;
         }
 
-        const updateData = {
-            anclas_turno: nuevasAnclas,
-            anclas_prio: nuevasPrios,
-            permutas_semana: nuevasPermutas,
-            asignaciones_semana: nuevasAsignaciones
-        };
+        const operaciones = [{
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona),
+            data: {
+                anclas_turno: nuevasAnclas,
+                anclas_prio: nuevasPrios,
+                permutas_semana: nuevasPermutas,
+                asignaciones_semana: nuevasAsignaciones
+            }
+        }];
 
-        const tsBaseActual = obtenerLunes(new Date(zonaObj.fecha_base));
-        if (tsSemana < tsBaseActual) {
-            updateData.fecha_base = new Date(tsSemana).toISOString();
+        // Si se cambia un turno de esta semana, descongelamos las demás zonas de esta semana que aún no estén confirmadas
+        // para que el motor pueda reequilibrar y evitar que alguien cargue con dos tareas esta semana.
+        if (claveSemana === claveHoy) {
+            zonasLimpiezaCache.forEach(otraZ => {
+                if (otraZ.id === idZona) return;
+                if (obtenerConfirmacionSemana(otraZ, tsSemana)) return;
+                if (obtenerAnclaExactaSemana(otraZ, tsSemana)) return;
+
+                const asigOtras = { ...(otraZ.asignaciones_semana || {}) };
+                let borrado = false;
+                Object.keys(asigOtras).forEach(k => {
+                    const tk = obtenerTsDesdeClaveSemana(k);
+                    if (isFinite(tk) && formatearClaveSemana(tk) === claveSemana) {
+                        delete asigOtras[k];
+                        borrado = true;
+                    }
+                });
+                if (borrado) {
+                    operaciones.push({
+                        type: 'update',
+                        ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", otraZ.id),
+                        data: { asignaciones_semana: asigOtras }
+                    });
+                }
+            });
         }
 
-        await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), updateData);
+        await ejecutarBatchSeguro(operaciones);
         window.playRetroSound('powerup');
         const fechaStr = new Date(tsSemana).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' });
         await window.mostrarAlerta("Turno Actualizado", `En la semana del ${fechaStr}, "${zonaObj.nombre_zona}" pasa a ${nuevoResp} y las semanas siguientes se han reequilibrado automáticamente.`);
@@ -1337,6 +1517,70 @@ document.getElementById('btnMasterGuardarTurno').addEventListener('click', async
     } finally {
         btn.disabled = false;
         btn.innerText = "APLICAR CAMBIO DE TURNO";
+    }
+});
+
+document.getElementById('btnMasterLimpiarPermutas').addEventListener('click', async () => {
+    const tsHoy = obtenerLunes(new Date());
+    const operaciones = [];
+    let totalPermutas = 0;
+
+    zonasLimpiezaCache.forEach(z => {
+        const perm = z.permutas_semana || {};
+        const borrados = {};
+        let hayEnZona = false;
+
+        Object.keys(perm).forEach(k => {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && tk >= tsHoy) {
+                borrados[`permutas_semana.${k}`] = deleteField();
+                hayEnZona = true;
+                totalPermutas++;
+            }
+        });
+
+        if (hayEnZona) {
+            operaciones.push({
+                type: 'update',
+                ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id),
+                data: borrados
+            });
+        }
+    });
+
+    const tieneVacaciones = datosGrupoCache.vacaciones_activas && Object.keys(datosGrupoCache.vacaciones_activas).length > 0;
+    if (totalPermutas === 0 && !tieneVacaciones) {
+        return await window.mostrarAlerta("Sin cambios pendientes", "No hay permutas ni vacaciones activas desde esta semana en adelante.");
+    }
+
+    const seguro = await window.mostrarConfirmacion(
+        "↩️ Restaurar Calendario",
+        `Se eliminarán ${totalPermutas} intercambio(s)/vacaciones desde esta semana en adelante para devolver las tareas a su rotación normal (el historial pasado no se toca).\n\n¿Continuar?`
+    );
+    if (!seguro) return;
+
+    const btn = document.getElementById('btnMasterLimpiarPermutas');
+    btn.disabled = true;
+    btn.innerText = "RESTAURANDO...";
+    try {
+        if (tieneVacaciones) {
+            operaciones.push({
+                type: 'update',
+                ref: doc(db, "grupos", idPisoActual),
+                data: { vacaciones_activas: deleteField() }
+            });
+        }
+        await ejecutarBatchSeguro(operaciones);
+        window.playRetroSound('powerup');
+        await registrarActividad(`👑 **${nombreUsuario}** restauró los intercambios/vacaciones pendientes al calendario normal.`, "↩️");
+        await window.mostrarAlerta("Calendario restaurado", "Se han restaurado tus tareas y el calendario normal desde esta semana en adelante.");
+        renderPanelMaestro();
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudieron restaurar las permutas.");
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "↩️ RESTAURAR PERMUTAS / VACACIONES ACTUALES";
     }
 });
 
@@ -1351,13 +1595,13 @@ function renderPanelMaestro() {
         htmlFaltas += `
             <div class="manual-split-row">
                 <div>
-                    <span style="color: ${getColor(p)}; font-weight: 700; font-size: 1.05em;">${getAvatar(p)} ${p}</span>
+                    <span style="color: ${getColor(p)}; font-weight: 700; font-size: 1.05em;">${getAvatar(p)} ${escapeHtml(p)}</span>
                     <small style="display: block; color: var(--text-muted); font-size: 0.75em;">Faltas activas: <b style="color: var(--arcade-yellow);">${total}</b></small>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" class="btn-secundario btn-master-ctrl" onclick="modificarFaltaManual('${p}', -1)">-1</button>
+                    <button type="button" class="btn-secundario btn-master-ctrl" onclick="modificarFaltaManual('${escapeJsAttr(p)}', -1)">-1</button>
                     <span style="font-family: var(--font-pixel); font-size: 0.9em; min-width: 26px; text-align: center; color: ${total > 0 ? 'var(--arcade-red)' : 'var(--text-main)'};">${total}</span>
-                    <button type="button" class="btn-master-ctrl" style="background: var(--arcade-red); color: #fff;" onclick="modificarFaltaManual('${p}', 1)">+1</button>
+                    <button type="button" class="btn-master-ctrl" style="background: var(--arcade-red); color: #fff;" onclick="modificarFaltaManual('${escapeJsAttr(p)}', 1)">+1</button>
                 </div>
             </div>`;
     });
@@ -1374,13 +1618,15 @@ function renderPanelMaestro() {
     } else {
         let htmlTareas = '';
         hechasEstaSemana.forEach(a => {
+            const confRaw = obtenerConfirmacionSemana(a.zonaRef, tsActual);
+            const marcadaPor = String(confRaw || a.leTocaA).replace('_Tarde', '');
             htmlTareas += `
                 <div class="manual-split-row">
                     <div>
-                        <span style="font-weight: 700; color: var(--text-main);">${a.nombre_zona}</span>
-                        <small style="display: block; color: var(--arcade-green); font-size: 0.78em;">Marcada por: ${getAvatar(a.leTocaA)} ${a.leTocaA}</small>
+                        <span style="font-weight: 700; color: var(--text-main);">${escapeHtml(a.nombre_zona)}</span>
+                        <small style="display: block; color: var(--arcade-green); font-size: 0.78em;">Marcada por: ${getAvatar(marcadaPor)} ${escapeHtml(marcadaPor)}</small>
                     </div>
-                    <button type="button" class="btn-bizum" style="background: var(--arcade-red); color: #fff;" onclick="anularTareaSemanaActual('${a.idZona}', '${a.nombre_zona.replace(/'/g, "\\'")}', '${a.leTocaA}')">❌ ANULAR</button>
+                    <button type="button" class="btn-bizum" style="background: var(--arcade-red); color: #fff;" onclick="anularTareaSemanaActual('${escapeJsAttr(a.idZona)}', '${escapeJsAttr(a.nombre_zona)}', '${escapeJsAttr(marcadaPor)}')">❌ ANULAR</button>
                 </div>`;
         });
         contTareas.innerHTML = htmlTareas;
@@ -1391,8 +1637,9 @@ document.getElementById('btnCambiarUsuarioMenu').addEventListener('click', async
     menuPerfil.classList.add('hidden');
     const seguro = await window.mostrarConfirmacion("Cambiar quién soy", "¿Entraste con el nombre de otro compañero por error? Volverás a la pantalla para elegir quién eres.");
     if (seguro) {
-        if(unsubGrupo) unsubGrupo(); if(unsubGastos) unsubGastos(); if(unsubCompra) unsubCompra(); if(unsubLimpieza) unsubLimpieza(); if(unsubHistorial) unsubHistorial(); if(unsubSolicitudes) unsubSolicitudes();
+        desuscribirListenersPiso();
         localStorage.removeItem('ultimoPisoActivo');
+        resetearEstadoPisoEnMemoria();
         document.getElementById('pantallaDashboard').classList.add('hidden');
         document.body.classList.add('pantalla-centrada');
         document.getElementById('pantallaUnirse').classList.remove('hidden');
@@ -1584,11 +1831,11 @@ document.getElementById('btnVaciarHistorial').addEventListener('click', async ()
             const q = collection(db, "grupos", idPisoActual, "historial");
             const snap = await getDocs(q);
             
-            const batch = writeBatch(db);
+            const operaciones = [];
             snap.forEach(d => {
-                batch.delete(doc(db, "grupos", idPisoActual, "historial", d.id));
+                operaciones.push({ type: 'delete', ref: doc(db, "grupos", idPisoActual, "historial", d.id) });
             });
-            await batch.commit();
+            await ejecutarBatchSeguro(operaciones);
 
             registrarActividad(`**${nombreUsuario}** vació el historial de actividad.`, "🧹");
         } catch (e) {
@@ -1617,13 +1864,14 @@ function cargarHistorial() {
             const act = docSnap.data();
             const fechaStr = new Date(act.fecha).toLocaleString([], {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
             
-            let mensajeFormateado = act.mensaje.replace(/\*\*(.*?)\*\*/g, (match, nombreExtraido) => {
+            let mensajeSeguro = escapeHtml(act.mensaje || '');
+            let mensajeFormateado = mensajeSeguro.replace(/\*\*(.*?)\*\*/g, (match, nombreExtraido) => {
                 return `<span style="color: ${getColor(nombreExtraido)}; font-weight: bold;">${nombreExtraido}</span>`;
             });
             
             html += `
                 <div class="item-lista">
-                    <div style="font-size: 1.5em; margin-right: 12px;">${act.icono}</div>
+                    <div style="font-size: 1.5em; margin-right: 12px;">${escapeHtml(act.icono || '')}</div>
                     <div class="item-info">
                         <span class="item-titulo" style="font-size: 0.95em; display:block; white-space:normal;">${mensajeFormateado}</span>
                         <span class="item-detalle">${fechaStr}</span>
@@ -1635,7 +1883,9 @@ function cargarHistorial() {
 }
 
 function esGastoBizum(g) {
-    return g.esBizum || (g.concepto && g.concepto.toLowerCase().includes('bizum'));
+    if (g.esBizum === true) return true;
+    const c = (g.concepto || '').trim();
+    return c === 'Pago por Bizum' || c.startsWith('💸 Bizum de ');
 }
 
 function actualizarGraficos() {
@@ -1796,10 +2046,11 @@ function prepararFormularioGastos(gastoObj = null) {
     let htmlInv = '';
     if (tipoDiv === 'iguales') {
         infoManual.classList.add('hidden');
+        document.getElementById('importeGasto').oninput = null;
         participantesGrupo.forEach(p => {
             let checked = true;
             if (gastoObj && Array.isArray(gastoObj.involucrados)) checked = typeof gastoObj.involucrados[0] === 'string' ? gastoObj.involucrados.includes(p) : gastoObj.involucrados.some(i => i.nombre === p);
-            htmlInv += `<label><input type="checkbox" value="${p}" class="gasto-cb" ${checked ? 'checked' : ''}> <span style="color: ${getColor(p)}">${getAvatar(p)} ${p}</span></label>`;
+            htmlInv += `<label><input type="checkbox" value="${escapeHtml(p)}" class="gasto-cb" ${checked ? 'checked' : ''}> <span style="color: ${getColor(p)}">${getAvatar(p)} ${escapeHtml(p)}</span></label>`;
         });
         divInvolucrados.innerHTML = htmlInv;
     } else {
@@ -1807,7 +2058,7 @@ function prepararFormularioGastos(gastoObj = null) {
         participantesGrupo.forEach(p => {
             let val = '';
             if (gastoObj && Array.isArray(gastoObj.involucrados) && typeof gastoObj.involucrados[0] === 'object') { const found = gastoObj.involucrados.find(i => i.nombre === p); if (found) val = found.importe; }
-            htmlInv += `<div class="manual-split-row"><span style="color: ${getColor(p)}">${getAvatar(p)} ${p}</span><input type="number" class="manual-importe" data-nombre="${p}" step="0.01" min="0" placeholder="0.00" value="${val}"></div>`;
+            htmlInv += `<div class="manual-split-row"><span style="color: ${getColor(p)}">${getAvatar(p)} ${escapeHtml(p)}</span><input type="number" class="manual-importe" data-nombre="${escapeHtml(p)}" step="0.01" min="0" placeholder="0.00" value="${val}"></div>`;
         });
         divInvolucrados.innerHTML = htmlInv;
         document.querySelectorAll('.manual-importe').forEach(inp => inp.addEventListener('input', calcularFaltanteManual));
@@ -1854,11 +2105,11 @@ document.getElementById('btnEliminarGasto').addEventListener('click', async () =
 });
 
 document.getElementById('btnGuardarGasto').addEventListener('click', async () => {
-    const concepto = document.getElementById('conceptoGasto').value; const importe = parseFloat(document.getElementById('importeGasto').value);
+    const concepto = document.getElementById('conceptoGasto').value.trim(); const importe = parseFloat(document.getElementById('importeGasto').value);
     const pagador = document.getElementById('pagadorGasto').value; const tipo = document.getElementById('tipoDivisionGasto').value;
     const categoria = document.getElementById('categoriaGasto').value; 
     
-    if (!concepto || isNaN(importe)) return await window.mostrarAlerta("Datos incompletos", "Rellena el concepto y el importe.");
+    if (!concepto || isNaN(importe) || importe <= 0) return await window.mostrarAlerta("Datos incompletos", "Rellena el concepto y un importe mayor que 0€.");
     
     let involucradosData = [];
     if (tipo === 'iguales') {
@@ -1895,12 +2146,11 @@ document.getElementById('btnGuardarGasto').addEventListener('click', async () =>
             registrarActividad(`**${nombreUsuario}** añadió un gasto de ${importe}€ (${concepto}).`, "💸");
             
             if (window.articulosPendientesDeBorrar && window.articulosPendientesDeBorrar.length > 0) {
-                const batch = writeBatch(db);
-                for (let idArticulo of window.articulosPendientesDeBorrar) {
-                    const docRef = doc(db, "grupos", idPisoActual, "compra", idArticulo);
-                    batch.delete(docRef);
-                }
-                await batch.commit();
+                const opsCompra = window.articulosPendientesDeBorrar.map(idArticulo => ({
+                    type: 'delete',
+                    ref: doc(db, "grupos", idPisoActual, "compra", idArticulo)
+                }));
+                await ejecutarBatchSeguro(opsCompra);
                 registrarActividad(`**${nombreUsuario}** convirtió la lista de la compra en un gasto.`, "🛍️");
                 window.articulosPendientesDeBorrar = []; 
             }
@@ -1935,11 +2185,11 @@ document.getElementById('btnArchivarGastos').addEventListener('click', async () 
         const btn = document.getElementById('btnArchivarGastos');
         btn.disabled = true;
         try {
-            const batch = writeBatch(db);
-            ultimosGastos.forEach(g => {
-                batch.delete(doc(db, "grupos", idPisoActual, "gastos", g.id));
-            });
-            await batch.commit();
+            const operaciones = ultimosGastos.map(g => ({
+                type: 'delete',
+                ref: doc(db, "grupos", idPisoActual, "gastos", g.id)
+            }));
+            await ejecutarBatchSeguro(operaciones);
             window.playRetroSound('blip');
             registrarActividad(`**${nombreUsuario}** liquidó el historial de gastos con las cuentas saldadas.`, "🧹");
         } catch (e) {
@@ -2025,14 +2275,14 @@ function renderListaGastosFiltrada() {
             }
             
             html += `
-                <div class="item-lista gasto-row" onclick="abrirEditarGastoPorId('${gasto.id}')">
+                <div class="item-lista gasto-row" onclick="abrirEditarGastoPorId('${escapeJsAttr(gasto.id)}')">
                     <div class="gasto-cat-icon" style="border-color: #32d74b;">💸</div>
                     <div class="item-info">
                         <span class="item-titulo">Pago por Bizum</span>
                         <span class="item-detalle">
-                            <span style="color:${getColor(gasto.pagador)}; font-weight: 700;">${gasto.pagador}</span> 
+                            <span style="color:${getColor(gasto.pagador)}; font-weight: 700;">${escapeHtml(gasto.pagador)}</span> 
                             ➔ 
-                            <span style="color:${getColor(receptor)}; font-weight: 700;">${receptor}</span> 
+                            <span style="color:${getColor(receptor)}; font-weight: 700;">${escapeHtml(receptor)}</span> 
                             • ${fechaCorta}
                         </span>
                     </div>
@@ -2048,12 +2298,12 @@ function renderListaGastosFiltrada() {
             const colorBordeCat = catStr.includes('Facturas') ? '#ff9f0a' : (catStr.includes('Ocio') ? '#bf5af2' : '#0a84ff');
             
             html += `
-                <div class="item-lista gasto-row" onclick="abrirEditarGastoPorId('${gasto.id}')">
+                <div class="item-lista gasto-row" onclick="abrirEditarGastoPorId('${escapeJsAttr(gasto.id)}')">
                     <div class="gasto-cat-icon" style="border-color: ${colorBordeCat};">${iconoCat}</div>
                     <div class="item-info">
-                        <span class="item-titulo">${gasto.concepto}</span>
+                        <span class="item-titulo">${escapeHtml(gasto.concepto)}</span>
                         <span class="item-detalle">
-                            <span style="color:${getColor(gasto.pagador)}; font-weight: 700;">${getAvatar(gasto.pagador)} ${gasto.pagador}</span> 
+                            <span style="color:${getColor(gasto.pagador)}; font-weight: 700;">${getAvatar(gasto.pagador)} ${escapeHtml(gasto.pagador)}</span> 
                             • ${fechaCorta}${infoReparto}
                         </span>
                     </div>
@@ -2093,23 +2343,38 @@ function cargarListaGastos() {
 }
 
 function calcularBalancesYDeudas(gastos) {
-    ultimosBalances = {}; participantesGrupo.forEach(p => ultimosBalances[p] = 0);
+    ultimosBalances = {};
+    participantesGrupo.forEach(p => ultimosBalances[p] = 0);
+
+    // Incluimos también participantes históricos que aparezcan en gastos activos para que las cuentas siempre cuadren a 0.00€
+    gastos.forEach(gasto => {
+        if (gasto.pagador && ultimosBalances[gasto.pagador] === undefined) ultimosBalances[gasto.pagador] = 0;
+        (gasto.involucrados || []).forEach(inv => {
+            const nom = typeof inv === 'string' ? inv : (inv && inv.nombre);
+            if (nom && ultimosBalances[nom] === undefined) ultimosBalances[nom] = 0;
+        });
+    });
+
     gastos.forEach(gasto => {
         if (ultimosBalances[gasto.pagador] !== undefined) ultimosBalances[gasto.pagador] += gasto.importe;
-        gasto.involucrados.forEach(inv => {
+        (gasto.involucrados || []).forEach(inv => {
             if (typeof inv === 'string') { const costePP = gasto.importe / gasto.involucrados.length; if (ultimosBalances[inv] !== undefined) ultimosBalances[inv] -= costePP; } 
-            else { if (ultimosBalances[inv.nombre] !== undefined) ultimosBalances[inv.nombre] -= inv.importe; }
+            else if (inv && inv.nombre) { if (ultimosBalances[inv.nombre] !== undefined) ultimosBalances[inv.nombre] -= inv.importe; }
         });
     });
     
     let htmlBalances = ''; let deudores = []; let acreedores = [];
     for (let persona in ultimosBalances) {
         let saldo = ultimosBalances[persona];
+        const esExInquilino = !participantesGrupo.includes(persona);
+        // Si es ex-inquilino con saldo ya a 0, no ensuciamos la cuadrícula visual
+        if (esExInquilino && Math.abs(saldo) <= 0.01) continue;
+
         let colorSaldo = saldo >= -0.01 && saldo <= 0.01 ? '#f0f4ff' : (saldo > 0 ? '#32d74b' : '#ff0055');
         let signo = saldo > 0.01 ? '+' : '';
         htmlBalances += `
             <div class="balance-item">
-                <span style="color: ${getColor(persona)}; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${getAvatar(persona)} ${persona}</span>
+                <span style="color: ${getColor(persona)}; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${getAvatar(persona)} ${escapeHtml(persona)}${esExInquilino ? ' (Ex)' : ''}</span>
                 <span style="color: ${colorSaldo}; font-weight: 700;">${signo}${saldo.toFixed(2)}€</span>
             </div>`;
         if (saldo < -0.01) deudores.push({ nombre: persona, cantidad: Math.abs(saldo) });
@@ -2127,11 +2392,11 @@ function calcularBalancesYDeudas(gastos) {
             htmlDeudas += `
                 <div class="deuda-item">
                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis;">
-                        <b style="color:${getColor(deudor.nombre)};">${deudor.nombre}</b> ➔ 
-                        <b style="color:${getColor(acreedor.nombre)};">${acreedor.nombre}</b>: 
+                        <b style="color:${getColor(deudor.nombre)};">${escapeHtml(deudor.nombre)}</b> ➔ 
+                        <b style="color:${getColor(acreedor.nombre)};">${escapeHtml(acreedor.nombre)}</b>: 
                         <b style="color:var(--arcade-yellow); margin-left:3px;">${transfer.toFixed(2)}€</b>
                     </span>
-                    <button class="btn-bizum" onclick="registrarBizum('${deudor.nombre}', '${acreedor.nombre}', ${transfer})">BIZUM</button>
+                    <button class="btn-bizum" onclick="registrarBizum('${escapeJsAttr(deudor.nombre)}', '${escapeJsAttr(acreedor.nombre)}', ${transfer})">BIZUM</button>
                 </div>`;
             deudor.cantidad -= transfer; acreedor.cantidad -= transfer;
             if (deudor.cantidad < 0.01) i++; if (acreedor.cantidad < 0.01) j++;
@@ -2190,10 +2455,10 @@ function cargarListaCompra() {
             html += `
                 <div class="manual-split-row" style="margin-bottom: 6px;">
                     <label style="flex:1; display:flex; align-items:center; gap:10px; cursor:pointer;">
-                        <input type="checkbox" class="cb-articulo" value="${docSnap.id}" data-nombre="${item.articulo}">
-                        <span>${item.articulo} <small style="color:var(--text-muted); display:block; font-size:0.78em;">Pedido por <span style="color:${getColor(item.añadidoPor)}; font-weight: bold;">${getAvatar(item.añadidoPor)} ${item.añadidoPor}</span></small></span>
+                        <input type="checkbox" class="cb-articulo" value="${escapeHtml(docSnap.id)}" data-nombre="${escapeHtml(item.articulo)}">
+                        <span>${escapeHtml(item.articulo)} <small style="color:var(--text-muted); display:block; font-size:0.78em;">Pedido por <span style="color:${getColor(item.añadidoPor)}; font-weight: bold;">${getAvatar(item.añadidoPor)} ${escapeHtml(item.añadidoPor)}</span></small></span>
                     </label>
-                    <button type="button" onclick="borrarArticulo('${docSnap.id}', '${item.articulo.replace(/'/g, "\\'")}')" style="background:none; border:none; box-shadow:none; width:auto; margin:0; padding:4px; color:var(--arcade-red); font-size:1.1em;">🗑️</button>
+                    <button type="button" onclick="borrarArticulo('${escapeJsAttr(docSnap.id)}', '${escapeJsAttr(item.articulo)}')" style="background:none; border:none; box-shadow:none; width:auto; margin:0; padding:4px; color:var(--arcade-red); font-size:1.1em;">🗑️</button>
                 </div>`;
         });
         listaHtml.innerHTML = html;
@@ -2286,28 +2551,106 @@ function sumarDiasCalendario(ts, dias) {
     return d.getTime();
 }
 
-function obtenerConfirmacionSemana(zona, tsLunes) {
-    const hechas = zona.semanas_hechas || {};
-    if (hechas[tsLunes] !== undefined) return hechas[tsLunes];
-    if (hechas[tsLunes - 3600000] !== undefined) return hechas[tsLunes - 3600000];
-    if (hechas[tsLunes + 3600000] !== undefined) return hechas[tsLunes + 3600000];
+// Clave canónica de semana (YYYY-MM-DD del lunes): inmune a husos horarios y cambios de hora (DST)
+function formatearClaveSemana(fechaOTs) {
+    const ts = obtenerLunes(fechaOTs);
+    const d = new Date(ts);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function obtenerTsDesdeClaveSemana(clave) {
+    if (typeof clave === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(clave)) {
+        const [y, m, d] = clave.split('-').map(Number);
+        return obtenerLunes(new Date(y, m - 1, d, 0, 0, 0, 0));
+    }
+    const num = Number(clave);
+    return isFinite(num) ? obtenerLunes(num) : NaN;
+}
+
+// Ordenación determinista de zonas (independiente del idioma del navegador)
+function compararNombresZona(a, b) {
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const cmp = norm(a.nombre_zona).localeCompare(norm(b.nombre_zona), 'es');
+    if (cmp !== 0) return cmp;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+}
+
+// Lectura retrocompatible: primero busca por clave YYYY-MM-DD y si no existe busca por timestamps antiguos (±1h)
+function obtenerValorMapaSemana(mapa, tsLunes) {
+    if (!mapa) return undefined;
+    const clave = formatearClaveSemana(tsLunes);
+    if (mapa[clave] !== undefined) return mapa[clave];
+    if (mapa[tsLunes] !== undefined) return mapa[tsLunes];
+    if (mapa[tsLunes - 3600000] !== undefined) return mapa[tsLunes - 3600000];
+    if (mapa[tsLunes + 3600000] !== undefined) return mapa[tsLunes + 3600000];
     return undefined;
+}
+
+function obtenerConfirmacionSemana(zona, tsLunes) {
+    return obtenerValorMapaSemana(zona.semanas_hechas, tsLunes);
 }
 
 function obtenerPermutaAisladaSemana(zona, tsLunes) {
-    const permutas = zona.permutas_semana || {};
-    if (permutas[tsLunes] !== undefined) return permutas[tsLunes];
-    if (permutas[tsLunes - 3600000] !== undefined) return permutas[tsLunes - 3600000];
-    if (permutas[tsLunes + 3600000] !== undefined) return permutas[tsLunes + 3600000];
-    return undefined;
+    return obtenerValorMapaSemana(zona.permutas_semana, tsLunes);
 }
 
 function obtenerAnclaExactaSemana(zona, tsLunes) {
-    const anclas = zona.anclas_turno || {};
-    if (anclas[tsLunes] !== undefined) return anclas[tsLunes];
-    if (anclas[tsLunes - 3600000] !== undefined) return anclas[tsLunes - 3600000];
-    if (anclas[tsLunes + 3600000] !== undefined) return anclas[tsLunes + 3600000];
-    return undefined;
+    return obtenerValorMapaSemana(zona.anclas_turno, tsLunes);
+}
+
+function obtenerVotosVarSemana(zona, tsLunes) {
+    const val = obtenerValorMapaSemana(zona.var_votos, tsLunes);
+    return Array.isArray(val) ? [...val] : [];
+}
+
+// Construye un objeto de borrado para limpiar tanto la clave YYYY-MM-DD como posibles timestamps antiguos (±1h)
+function construirBorradoClavesSemana(campo, tsLunes) {
+    const clave = formatearClaveSemana(tsLunes);
+    return {
+        [`${campo}.${clave}`]: deleteField(),
+        [`${campo}.${tsLunes}`]: deleteField(),
+        [`${campo}.${tsLunes - 3600000}`]: deleteField(),
+        [`${campo}.${tsLunes + 3600000}`]: deleteField()
+    };
+}
+
+// Busca el próximo turno disponible de otro compañero para una zona a partir de tsDesdeLunes
+function buscarSiguienteTurnoSustituto(idZona, tsDesdeLunes, slotsUsados = null, maxSemanas = 30) {
+    const zonaObj = zonasLimpiezaCache.find(z => z.id === idZona);
+    if (!zonaObj) return null;
+
+    let tBusq = obtenerLunes(tsDesdeLunes);
+    for (let i = 0; i < maxSemanas; i++) {
+        const claveBusq = formatearClaveSemana(tBusq);
+        const slotKey = `${idZona}|${claveBusq}`;
+        if (!slotsUsados || !slotsUsados.has(slotKey)) {
+            const asigFut = calcularAsignacionesParaSemana(new Date(tBusq)).find(x => x.idZona === idZona);
+            if (asigFut && asigFut.leTocaA && asigFut.leTocaA !== nombreUsuario && !obtenerConfirmacionSemana(zonaObj, tBusq)) {
+                if (slotsUsados) slotsUsados.add(slotKey);
+                return { tsDestino: tBusq, claveDestino: claveBusq, sustituto: asigFut.leTocaA };
+            }
+        }
+        tBusq = sumarDiasCalendario(tBusq, 7);
+    }
+    return null;
+}
+
+// Añade al array de operaciones el borrado de solicitudes de intercambio pendientes que choquen con las claves afectadas (Set de "idZona|YYYY-MM-DD")
+function agregarBorradoSolicitudesConflictivas(operaciones, clavesAfectadas, idExcluir = null) {
+    solicitudesIntercambioCache.forEach(otra => {
+        if (otra.id === idExcluir || otra.estado !== 'pendiente') return;
+        const kOri = `${otra.idZonaOrigen}|${formatearClaveSemana(otra.tsSemanaOrigen)}`;
+        const kDest = `${otra.idZonaDestino}|${formatearClaveSemana(otra.tsSemanaDestino)}`;
+        if (clavesAfectadas.has(kOri) || clavesAfectadas.has(kDest)) {
+            operaciones.push({
+                type: 'delete',
+                ref: doc(db, "grupos", idPisoActual, "solicitudes_intercambio", otra.id)
+            });
+        }
+    });
 }
 
 function esZonaComunParaTodos(zona) {
@@ -2333,14 +2676,11 @@ function obtenerListaCanonica(zona) {
 // Fecha de corte (Lunes 16 de Noviembre de 2026):
 // - Antes de esta fecha se conserva la rotación clásica intacta para no alterar el historial ni las faltas pasadas.
 // - A partir de esta fecha entra en vigor el nuevo motor inteligente de rotación y se congela en Firebase el responsable de cada semana.
-const TS_CORTE_NUEVA_ROTACION = new Date(2026, 10, 16, 0, 0, 0, 0).getTime();
+const CLAVE_CORTE_NUEVA_ROTACION = "2026-11-16";
+const TS_CORTE_NUEVA_ROTACION = obtenerTsDesdeClaveSemana(CLAVE_CORTE_NUEVA_ROTACION);
 
 function obtenerAsignadoCongeladoSemana(zona, tsLunes) {
-    const asigs = zona.asignaciones_semana || {};
-    if (asigs[tsLunes] !== undefined) return asigs[tsLunes];
-    if (asigs[tsLunes - 3600000] !== undefined) return asigs[tsLunes - 3600000];
-    if (asigs[tsLunes + 3600000] !== undefined) return asigs[tsLunes + 3600000];
-    return undefined;
+    return obtenerValorMapaSemana(zona.asignaciones_semana, tsLunes);
 }
 
 // Cálculo clásico de turno para semanas anteriores al corte (respeta fecha_base, el desfase entre zonas y el no-choque de la misma semana)
@@ -2351,17 +2691,19 @@ function calcularTurnosClasicosSemana(tsLunes) {
     for (let i = 0; i < zonasLimpiezaCache.length; i++) {
         const zona = zonasLimpiezaCache[i];
         const resp = zona.responsables || [];
-        if (resp.length === 0) continue;
 
+        // Si estaba congelado en historial, se respeta siempre aunque el usuario ya no esté en responsables
         const congelado = obtenerAsignadoCongeladoSemana(zona, tsLunes);
-        if (congelado && resp.includes(congelado)) {
+        if (congelado) {
             res[zona.id] = congelado;
             asignadosSemana.push(congelado);
             continue;
         }
 
+        if (resp.length === 0) continue;
+
         const anclaExacta = obtenerAnclaExactaSemana(zona, tsLunes);
-        if (anclaExacta && resp.includes(anclaExacta)) {
+        if (anclaExacta) {
             res[zona.id] = anclaExacta;
             asignadosSemana.push(anclaExacta);
             continue;
@@ -2377,8 +2719,8 @@ function calcularTurnosClasicosSemana(tsLunes) {
         let respAncla = null;
         const anclas = zona.anclas_turno || {};
         Object.keys(anclas).forEach(k => {
-            const tk = obtenerLunes(Number(k));
-            if (tk <= tsLunes && tk >= mejorTsAncla && resp.includes(anclas[k])) {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && tk <= tsLunes && tk >= mejorTsAncla && resp.includes(anclas[k])) {
                 mejorTsAncla = tk;
                 respAncla = anclas[k];
             }
@@ -2416,14 +2758,29 @@ function calcularTurnosClasicosSemana(tsLunes) {
     return res;
 }
 
+function obtenerMinTimeZonas() {
+    let minTime = Infinity;
+    zonasLimpiezaCache.forEach(z => {
+        const tb = obtenerLunes(new Date(z.fecha_base));
+        if (isFinite(tb) && tb < minTime) minTime = tb;
+        Object.keys(z.anclas_turno || {}).forEach(k => {
+            const tk = obtenerTsDesdeClaveSemana(k);
+            if (isFinite(tk) && tk < minTime) minTime = tk;
+        });
+    });
+    return minTime;
+}
+
 // MOTOR DE SIMULACIÓN ACUMULADA:
 // Garantiza que dentro de cada zona (común o parcial) todos limpien exactamente el mismo número de veces,
 // pero en cada semana elige, de entre los que empatan a menos limpiezas en esa zona, a quien NO tenga ya otra tarea esa semana.
 function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
     const tsHoy = obtenerLunes(new Date());
+    const claveHoy = formatearClaveSemana(tsHoy);
     const tsMax = Math.max(tsHastaObjetivo, sumarDiasCalendario(tsHoy, 52 * 7));
 
     const firmaActual = JSON.stringify({
+        hoy: claveHoy,
         p: participantesGrupo,
         z: zonasLimpiezaCache.map(z => ({
             id: z.id,
@@ -2447,18 +2804,10 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
         return porSemana;
     }
 
-    let minTime = Infinity;
-    zonasLimpiezaCache.forEach(z => {
-        const tb = obtenerLunes(new Date(z.fecha_base));
-        if (isFinite(tb) && tb < minTime) minTime = tb;
-        Object.keys(z.anclas_turno || {}).forEach(k => {
-            const tk = obtenerLunes(Number(k));
-            if (isFinite(tk) && tk < minTime) minTime = tk;
-        });
-    });
+    let minTime = obtenerMinTimeZonas();
     if (!isFinite(minTime)) minTime = tsHoy;
 
-    // Estado histórico acumulado por cada zona para la nueva rotación (a partir de TS_CORTE_NUEVA_ROTACION)
+    // Estado histórico acumulado por cada zona para la nueva rotación (a partir de CLAVE_CORTE_NUEVA_ROTACION)
     const estadoZonas = {};
     const ordenComunes = [];
     const ordenParciales = [];
@@ -2491,12 +2840,13 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
     let numSemanaGlobal = 0;
 
     while (t <= tsMax) {
-        porSemana[t] = {};
+        const claveSem = formatearClaveSemana(t);
+        porSemana[claveSem] = {};
 
-        // 1) SEMANAS ANTERIORES A LA FECHA DE CORTE (Mañana, Lunes 16 Nov 2026):
+        // 1) SEMANAS ANTERIORES A LA FECHA DE CORTE (Lunes 16 Nov 2026):
         // Se mantiene intacto lo que había antes sin aplicar el nuevo motor ni reordenar responsables
-        if (t < TS_CORTE_NUEVA_ROTACION) {
-            porSemana[t] = calcularTurnosClasicosSemana(t);
+        if (claveSem < CLAVE_CORTE_NUEVA_ROTACION) {
+            porSemana[claveSem] = calcularTurnosClasicosSemana(t);
             t = sumarDiasCalendario(t, 7);
             continue;
         }
@@ -2511,9 +2861,9 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
             const tsBase = obtenerLunes(new Date(zona.fecha_base));
             const semDiff = Math.round((t - tsBase) / 604800000);
             const anclaEx = obtenerAnclaExactaSemana(zona, t);
-            if (anclaEx && (zona.responsables || []).includes(anclaEx)) return true;
-            const congeladoEx = obtenerAsignadoCongeladoSemana(zona, t);
-            if (congeladoEx && (zona.responsables || []).includes(congeladoEx)) return true;
+            if (anclaEx) return true;
+            const congeladoEx = claveSem <= claveHoy ? obtenerAsignadoCongeladoSemana(zona, t) : undefined;
+            if (congeladoEx) return true;
             if (semDiff < 0 || semDiff % freq !== 0) return false;
             return (zona.responsables || []).length > 0;
         };
@@ -2526,22 +2876,23 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
         comunesActivas.forEach(z => {
             const st = estadoZonas[z.id];
             const forzado = obtenerAnclaExactaSemana(z, t);
-            const congelado = !forzado && t <= tsHoy ? obtenerAsignadoCongeladoSemana(z, t) : undefined;
+            const congelado = !forzado && claveSem <= claveHoy ? obtenerAsignadoCongeladoSemana(z, t) : undefined;
 
-            if (forzado && st.lista.includes(forzado)) {
-                // Reequilibramos el contador al valor mínimo actual para que a partir de este cambio manual todos sigan limpiando las mismas veces
-                const minC = Math.min(...st.lista.map(p => st.conteos[p]));
-                st.lista.forEach(p => { st.conteos[p] = minC; });
-                st.conteos[forzado] = minC + 1;
-                st.ultimaSem[forzado] = numSemanaGlobal;
-
-                porSemana[t][z.id] = forzado;
+            if (forzado) {
+                if (st.lista.includes(forzado)) {
+                    st.conteos[forzado] = (st.conteos[forzado] || 0) + 1;
+                    st.ultimaSem[forzado] = numSemanaGlobal;
+                }
+                porSemana[claveSem][z.id] = forzado;
                 ocupadosEnComunes.add(forzado);
                 cargaTotalSemana[forzado] = (cargaTotalSemana[forzado] || 0) + 1;
-            } else if (congelado && st.lista.includes(congelado)) {
-                st.conteos[congelado]++;
-                st.ultimaSem[congelado] = numSemanaGlobal;
-                porSemana[t][z.id] = congelado;
+            } else if (congelado) {
+                // Respetamos el congelado incluso si el usuario salió después de la zona/piso
+                if (st.lista.includes(congelado)) {
+                    st.conteos[congelado] = (st.conteos[congelado] || 0) + 1;
+                    st.ultimaSem[congelado] = numSemanaGlobal;
+                }
+                porSemana[claveSem][z.id] = congelado;
                 ocupadosEnComunes.add(congelado);
                 cargaTotalSemana[congelado] = (cargaTotalSemana[congelado] || 0) + 1;
             } else {
@@ -2552,14 +2903,12 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
         // Ahora asignamos el resto de tareas comunes garantizando equidad 100% y 0 choque entre tareas comunes
         comunesPendientes.forEach((z, idxZ) => {
             const st = estadoZonas[z.id];
+            if (st.lista.length === 0) return;
             const minCount = Math.min(...st.lista.map(p => st.conteos[p]));
-            // Candidatos a los que les toca en este ciclo de la zona (los que menos veces la han hecho)
             let elegibles = st.lista.filter(p => st.conteos[p] === minCount);
 
-            // Evitamos que la misma persona haga 2 tareas comunes en la misma semana
             let sinComun = elegibles.filter(p => !ocupadosEnComunes.has(p));
             if (sinComun.length === 0) {
-                // Si el único que quedaba para cerrar ciclo ya tenía la otra común asignada hoy, abrimos a los del nuevo ciclo libres hoy
                 sinComun = st.lista.filter(p => !ocupadosEnComunes.has(p) && st.conteos[p] <= minCount + 1);
             }
             const pool = sinComun.length > 0 ? sinComun : elegibles;
@@ -2575,54 +2924,50 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
             const elegido = pool[0];
             st.conteos[elegido]++;
             st.ultimaSem[elegido] = numSemanaGlobal;
-            porSemana[t][z.id] = elegido;
+            porSemana[claveSem][z.id] = elegido;
             ocupadosEnComunes.add(elegido);
             cargaTotalSemana[elegido] = (cargaTotalSemana[elegido] || 0) + 1;
         });
 
         // 2º. TAREAS PARCIALES (Baño...):
-        // Mantiene igualdad estricta dentro del baño (nadie limpia de más ni de menos),
-        // pero dentro de los que deben turno en el ciclo actual elige siempre a quien esté libre de Cocina y Salón esta semana.
         const parcialesActivas = ordenParciales.filter(estaActivaEnSemana);
 
         parcialesActivas.forEach((z, idxP) => {
             const st = estadoZonas[z.id];
             const forzado = obtenerAnclaExactaSemana(z, t);
-            const congelado = !forzado && t <= tsHoy ? obtenerAsignadoCongeladoSemana(z, t) : undefined;
+            const congelado = !forzado && claveSem <= claveHoy ? obtenerAsignadoCongeladoSemana(z, t) : undefined;
 
-            if (forzado && st.lista.includes(forzado)) {
-                const minC = Math.min(...st.lista.map(p => st.conteos[p]));
-                st.lista.forEach(p => { st.conteos[p] = minC; });
-                st.conteos[forzado] = minC + 1;
-                st.ultimaSem[forzado] = numSemanaGlobal;
-
-                porSemana[t][z.id] = forzado;
+            if (forzado) {
+                if (st.lista.includes(forzado)) {
+                    st.conteos[forzado] = (st.conteos[forzado] || 0) + 1;
+                    st.ultimaSem[forzado] = numSemanaGlobal;
+                }
+                porSemana[claveSem][z.id] = forzado;
                 cargaTotalSemana[forzado] = (cargaTotalSemana[forzado] || 0) + 1;
                 return;
             }
 
-            if (congelado && st.lista.includes(congelado)) {
-                st.conteos[congelado]++;
-                st.ultimaSem[congelado] = numSemanaGlobal;
-                porSemana[t][z.id] = congelado;
+            if (congelado) {
+                if (st.lista.includes(congelado)) {
+                    st.conteos[congelado] = (st.conteos[congelado] || 0) + 1;
+                    st.ultimaSem[congelado] = numSemanaGlobal;
+                }
+                porSemana[claveSem][z.id] = congelado;
                 cargaTotalSemana[congelado] = (cargaTotalSemana[congelado] || 0) + 1;
                 return;
             }
 
-            // Solo pueden salir elegidos los que llevan menos limpiezas en este baño (garantiza igualdad matemática 100% en cada ciclo de 3 semanas)
+            if (st.lista.length === 0) return;
             const minCount = Math.min(...st.lista.map(p => st.conteos[p]));
             const elegiblesCiclo = st.lista.filter(p => st.conteos[p] === minCount);
 
             elegiblesCiclo.sort((a, b) => {
-                // Prioridad 1: El que NO tenga ya Cocina o Salón esta misma semana (cargaTotalSemana === 0)
                 const cargaA = cargaTotalSemana[a] || 0;
                 const cargaB = cargaTotalSemana[b] || 0;
                 if (cargaA !== cargaB) return cargaA - cargaB;
 
-                // Prioridad 2: El que lleve más semanas sin limpiar esta zona parcial
                 if (st.ultimaSem[a] !== st.ultimaSem[b]) return st.ultimaSem[a] - st.ultimaSem[b];
 
-                // Prioridad 3: Orden canónico estable
                 const idxA = (st.lista.indexOf(a) + idxP) % st.lista.length;
                 const idxB = (st.lista.indexOf(b) + idxP) % st.lista.length;
                 return idxA - idxB;
@@ -2631,7 +2976,7 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
             const elegido = elegiblesCiclo[0];
             st.conteos[elegido]++;
             st.ultimaSem[elegido] = numSemanaGlobal;
-            porSemana[t][z.id] = elegido;
+            porSemana[claveSem][z.id] = elegido;
             cargaTotalSemana[elegido] = (cargaTotalSemana[elegido] || 0) + 1;
         });
 
@@ -2649,8 +2994,10 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
 
 function calcularAsignacionesParaSemana(fechaLunes, ignorarPermutasAisladas = false) {
     const tsLunes = obtenerLunes(fechaLunes);
+    const claveSem = formatearClaveSemana(tsLunes);
+    const claveHoy = formatearClaveSemana(new Date());
     const mapaSemanas = construirCalendarioRotacionInteligente(tsLunes);
-    const asignadosBaseSemana = mapaSemanas[tsLunes] || {};
+    const asignadosBaseSemana = mapaSemanas[claveSem] || {};
 
     let resultado = [];
     zonasLimpiezaCache.forEach(z => {
@@ -2660,7 +3007,8 @@ function calcularAsignacionesParaSemana(fechaLunes, ignorarPermutasAisladas = fa
         let esPermuta = false;
         if (!ignorarPermutasAisladas) {
             const permutado = obtenerPermutaAisladaSemana(z, tsLunes);
-            if (permutado && participantesGrupo.includes(permutado)) {
+            // En semanas pasadas/actuales respetamos la permuta aunque el usuario saliera después; en futuras solo si sigue en el grupo
+            if (permutado && (claveSem <= claveHoy || participantesGrupo.includes(permutado))) {
                 leTocaA = permutado;
                 esPermuta = true;
             }
@@ -2681,7 +3029,7 @@ function calcularAsignacionesParaSemana(fechaLunes, ignorarPermutasAisladas = fa
 }
 
 document.getElementById('btnGuardarZona').addEventListener('click', async () => {
-    const nombreZona = document.getElementById('nombreZona').value; const btn = document.getElementById('btnGuardarZona');
+    const nombreZona = document.getElementById('nombreZona').value.trim(); const btn = document.getElementById('btnGuardarZona');
     const freq = parseInt(document.getElementById('frecuenciaZona').value) || 1;
     const cbs = document.querySelectorAll('#responsablesZona input[type="checkbox"]:checked'); const resp = Array.from(cbs).map(cb => cb.value);
     if (!nombreZona || resp.length === 0) return await window.mostrarAlerta("Faltan datos", "Indica el nombre y quién limpia.");
@@ -2703,15 +3051,80 @@ document.getElementById('btnGuardarZona').addEventListener('click', async () => 
 
 window.marcarLimpieza = async function(idZona, timestamp, esTarde = false, nombreZona = '') {
     let valor = esTarde ? `${nombreUsuario}_Tarde` : nombreUsuario;
+    const tsLunes = obtenerLunes(timestamp);
+    const claveSem = formatearClaveSemana(tsLunes);
     try { 
         await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), { 
-            [`semanas_hechas.${timestamp}`]: valor,
-            [`var_votos.${timestamp}`]: deleteField()
-        }); 
+            [`semanas_hechas.${claveSem}`]: valor,
+            ...construirBorradoClavesSemana('var_votos', tsLunes)
+        });
+        // Si se confirma tarde y el usuario tenía un ajuste negativo manual (perdón previo),
+        // lo compensamos hacia 0 para que no quede como "comodín gratis" para futuras faltas.
+        if (esTarde) {
+            const actualAjuste = window.ajustesFaltasGrupo[nombreUsuario] || 0;
+            if (actualAjuste < 0) {
+                await updateDoc(doc(db, "grupos", idPisoActual), {
+                    [`ajustes_faltas.${nombreUsuario}`]: Math.min(0, actualAjuste + 1)
+                });
+            }
+        }
         window.playRetroSound('powerup');
         registrarActividad(`**${nombreUsuario}** confirmó la limpieza del ${nombreZona}.`, esTarde ? "⚠️" : "✨");
     } 
     catch (e) { await window.mostrarAlerta("Error", "No se pudo confirmar."); }
+};
+
+// --- BOTÓN AUSENTE: INTERCAMBIO AUTOMÁTICO CON EL SIGUIENTE TURNO MÁS PRÓXIMO DE ESA MISMA ZONA ---
+window.marcarAusenteSemana = async function(idZona, timestampActual) {
+    const zonaObj = zonasLimpiezaCache.find(z => z.id === idZona);
+    if (!zonaObj) return;
+
+    const tsActual = obtenerLunes(timestampActual);
+    const asigActual = calcularAsignacionesParaSemana(new Date(tsActual)).find(a => a.idZona === idZona);
+    if (!asigActual || asigActual.leTocaA !== nombreUsuario) {
+        return await window.mostrarAlerta("Turno no disponible", "Esta tarea ya no está asignada a tu nombre esta semana.");
+    }
+    if (obtenerConfirmacionSemana(zonaObj, tsActual)) {
+        return await window.mostrarAlerta("Ya completada", "Esta tarea ya ha sido marcada como hecha.");
+    }
+
+    const siguiente = buscarSiguienteTurnoSustituto(idZona, sumarDiasCalendario(tsActual, 7));
+    if (!siguiente) {
+        return await window.mostrarAlerta("Sin sustituto disponible", `No se encontró ningún turno próximo de otro compañero para "${zonaObj.nombre_zona}".`);
+    }
+
+    const { tsDestino: tsSiguiente, claveDestino: claveSiguiente, sustituto } = siguiente;
+    const rangoActual = formatearRangoSemana(tsActual);
+    const rangoSiguiente = formatearRangoSemana(tsSiguiente);
+    const msg = `¿No estás esta semana y quieres intercambiar automáticamente tu turno de "${zonaObj.nombre_zona}"?\n\n• Esta semana (${rangoActual}): limpia ${sustituto}\n• Próximo turno (${rangoSiguiente}): limpias tú (${nombreUsuario})`;
+
+    const seguro = await window.mostrarConfirmacion("✈️ MODO AUSENTE", msg);
+    if (!seguro) return;
+
+    try {
+        const claveActual = formatearClaveSemana(tsActual);
+        const operaciones = [{
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona),
+            data: {
+                [`permutas_semana.${claveActual}`]: sustituto,
+                [`permutas_semana.${claveSiguiente}`]: nombreUsuario
+            }
+        }];
+
+        agregarBorradoSolicitudesConflictivas(operaciones, new Set([`${idZona}|${claveActual}`, `${idZona}|${claveSiguiente}`]));
+
+        await ejecutarBatchSeguro(operaciones);
+        window.playRetroSound('powerup');
+        await registrarActividad(
+            `✈️ **${nombreUsuario}** marcó ausencia en "${zonaObj.nombre_zona}" (${rangoActual}) e intercambió automáticamente su turno con **${sustituto}** (${rangoSiguiente}).`,
+            "✈️"
+        );
+        await window.mostrarAlerta("¡Turno intercambiado!", `Esta semana limpiará ${sustituto} y tú harás "${zonaObj.nombre_zona}" la semana del ${rangoSiguiente}.`);
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudo realizar el cambio por ausencia.");
+    }
 };
 
 // --- FUNCIÓN DEL VAR (IMPUGNAR TAREA ENTRE 2 COMPAÑEROS) ---
@@ -2721,12 +3134,14 @@ window.votarVar = async function(idZona, timestamp, infractor, nombreZona) {
     const zonaObj = zonasLimpiezaCache.find(z => z.id === idZona);
     if (!zonaObj) return;
 
-    const votosActuales = (zonaObj.var_votos && Array.isArray(zonaObj.var_votos[timestamp])) ? [...zonaObj.var_votos[timestamp]] : [];
-    if (votosActuales.includes(nombreUsuario)) {
+    const tsLunes = obtenerLunes(timestamp);
+    const claveSem = formatearClaveSemana(tsLunes);
+    const votosPrevios = obtenerVotosVarSemana(zonaObj, tsLunes);
+    if (votosPrevios.includes(nombreUsuario)) {
         return await window.mostrarAlerta("📺 VAR", "Ya has emitido tu voto de VAR en esta tarea.");
     }
 
-    const faltan = 2 - votosActuales.length;
+    const faltan = 2 - votosPrevios.length;
     const msgConfirm = faltan === 2 
         ? `¿Impugnar la limpieza de "${nombreZona}" de ${infractor}?\n\nFaltaría 1 voto más de otro compañero para anularla y meterle +1 falta por intento de tongo.`
         : `Ya hay 1 voto contra ${infractor} en "${nombreZona}".\n\n¿Confirmas el 2º voto del VAR para anular la tarea y sancionarle con +1 falta por intento de tongo?`;
@@ -2734,33 +3149,67 @@ window.votarVar = async function(idZona, timestamp, infractor, nombreZona) {
     const seguro = await window.mostrarConfirmacion("📺 REVISIÓN DEL VAR", msgConfirm);
     if (!seguro) return;
 
-    votosActuales.push(nombreUsuario);
+    const zonaRef = doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona);
+    const grupoRef = doc(db, "grupos", idPisoActual);
 
     try {
-        if (votosActuales.length >= 2) {
-            await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), {
-                [`semanas_hechas.${timestamp}`]: deleteField(),
-                [`semanas_hechas.${timestamp - 3600000}`]: deleteField(),
-                [`semanas_hechas.${timestamp + 3600000}`]: deleteField(),
-                [`var_votos.${timestamp}`]: deleteField()
-            });
+        const resultadoVar = await runTransaction(db, async (tx) => {
+            const zSnap = await tx.get(zonaRef);
+            const gSnap = await tx.get(grupoRef);
+            if (!zSnap.exists()) return { estado: 'no_existe' };
 
-            const actualAjuste = window.ajustesFaltasGrupo[infractor] || 0;
-            await updateDoc(doc(db, "grupos", idPisoActual), {
-                [`ajustes_faltas.${infractor}`]: actualAjuste + 1
-            });
+            const zData = zSnap.data();
+            const gData = gSnap.exists() ? gSnap.data() : {};
 
+            // Comprobamos que la tarea sigue marcada como hecha
+            if (!obtenerConfirmacionSemana(zData, tsLunes)) {
+                return { estado: 'ya_anulada' };
+            }
+
+            const votosTx = obtenerVotosVarSemana(zData, tsLunes);
+            if (votosTx.includes(nombreUsuario)) {
+                return { estado: 'ya_votado' };
+            }
+
+            votosTx.push(nombreUsuario);
+
+            if (votosTx.length >= 2) {
+                tx.update(zonaRef, {
+                    ...construirBorradoClavesSemana('semanas_hechas', tsLunes),
+                    ...construirBorradoClavesSemana('var_votos', tsLunes)
+                });
+
+                const ajustesTx = gData.ajustes_faltas || {};
+                const actualAjuste = ajustesTx[infractor] || 0;
+                tx.update(grupoRef, {
+                    [`ajustes_faltas.${infractor}`]: actualAjuste + 1
+                });
+                return { estado: 'anulada', votos: votosTx };
+            } else {
+                tx.update(zonaRef, {
+                    ...construirBorradoClavesSemana('var_votos', tsLunes),
+                    [`var_votos.${claveSem}`]: votosTx
+                });
+                return { estado: 'primer_voto', votos: votosTx };
+            }
+        });
+
+        if (resultadoVar.estado === 'ya_votado') {
+            return await window.mostrarAlerta("📺 VAR", "Ya has emitido tu voto de VAR en esta tarea.");
+        }
+        if (resultadoVar.estado === 'ya_anulada') {
+            return await window.mostrarAlerta("📺 VAR", "Esta tarea ya había sido anulada.");
+        }
+        if (resultadoVar.estado === 'anulada') {
             window.playRetroSound('hit');
-            registrarActividad(`📺 VAR: **${votosActuales[0]}** y **${votosActuales[1]}** anularon "${nombreZona}". ¡+1 Falta a **${infractor}** por intento de tongo!`, "🚩");
+            registrarActividad(`📺 VAR: **${resultadoVar.votos[0]}** y **${resultadoVar.votos[1]}** anularon "${nombreZona}". ¡+1 Falta a **${infractor}** por intento de tongo!`, "🚩");
             await window.mostrarAlerta("📺 SENTENCIA DEL VAR", `¡Tongo confirmado! "${nombreZona}" vuelve a estar pendiente y ${infractor} recibe +1 falta.`);
-        } else {
-            await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), {
-                [`var_votos.${timestamp}`]: votosActuales
-            });
+        } else if (resultadoVar.estado === 'primer_voto') {
             window.playRetroSound('blip');
             registrarActividad(`📺 **${nombreUsuario}** pidió revisión del VAR en "${nombreZona}" (**${infractor}**) [1/2].`, "👀");
         }
     } catch (e) {
+        console.error(e);
         await window.mostrarAlerta("Error", "No se pudo registrar el voto del VAR.");
     }
 };
@@ -2791,7 +3240,7 @@ window.renderFaltasPolicial = function() {
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <div style="font-size: 1.8em;">${getAvatar(infractor)}</div>
                     <div>
-                        <div style="font-weight: 700; color: ${getColor(infractor)}; font-size: 1.05em;">${infractor}</div>
+                        <div style="font-weight: 700; color: ${getColor(infractor)}; font-size: 1.05em;">${escapeHtml(infractor)}</div>
                         <div style="color: ${color}; font-size: 0.75em; font-weight: 700;">[ ${nivel} ]</div>
                     </div>
                 </div>
@@ -2808,44 +3257,58 @@ window.renderFaltasPolicial = function() {
 // Congela en Firebase a quién le tocó realmente cada tarea desde la fecha de corte (16 Nov 2026) hasta la semana actual,
 // para que futuras ediciones de zonas nunca cambien retroactivamente a quién se le pone la falta de esa semana.
 async function congelarAsignacionesDesdeCorte() {
-    if (!idPisoActual || zonasLimpiezaCache.length === 0 || participantesGrupo.length === 0) return;
+    if (!idPisoActual || !grupoCargado || !limpiezaCargada || congelandoEnProgreso) return;
+    if (zonasLimpiezaCache.length === 0 || participantesGrupo.length === 0) return;
     const tsHoy = obtenerLunes(new Date());
-    if (tsHoy < TS_CORTE_NUEVA_ROTACION) return;
+    const claveHoy = formatearClaveSemana(tsHoy);
+    if (claveHoy < CLAVE_CORTE_NUEVA_ROTACION) return;
 
-    const mapaSemanas = construirCalendarioRotacionInteligente(tsHoy);
-    const batch = writeBatch(db);
-    let hayCambios = false;
+    congelandoEnProgreso = true;
+    try {
+        const mapaSemanas = construirCalendarioRotacionInteligente(tsHoy);
+        const operaciones = [];
 
-    zonasLimpiezaCache.forEach(z => {
-        let updatesZona = {};
-        let cambioZona = false;
-        let t = TS_CORTE_NUEVA_ROTACION;
+        zonasLimpiezaCache.forEach(z => {
+            let updatesZona = {};
+            let cambioZona = false;
+            let t = TS_CORTE_NUEVA_ROTACION;
 
-        while (t <= tsHoy) {
-            const yaCongelado = obtenerAsignadoCongeladoSemana(z, t);
-            const calculado = (mapaSemanas[t] && mapaSemanas[t][z.id]) ? mapaSemanas[t][z.id] : null;
-            if (!yaCongelado && calculado) {
-                updatesZona[`asignaciones_semana.${t}`] = calculado;
-                if (!z.asignaciones_semana) z.asignaciones_semana = {};
-                z.asignaciones_semana[t] = calculado;
-                cambioZona = true;
-                hayCambios = true;
+            while (t <= tsHoy) {
+                const claveSem = formatearClaveSemana(t);
+                const yaCongelado = obtenerAsignadoCongeladoSemana(z, t);
+                const calculado = (mapaSemanas[claveSem] && mapaSemanas[claveSem][z.id]) ? mapaSemanas[claveSem][z.id] : null;
+                if (!yaCongelado && calculado) {
+                    updatesZona[`asignaciones_semana.${claveSem}`] = calculado;
+                    if (!z.asignaciones_semana) z.asignaciones_semana = {};
+                    z.asignaciones_semana[claveSem] = calculado;
+                    cambioZona = true;
+                }
+                t = sumarDiasCalendario(t, 7);
             }
-            t = sumarDiasCalendario(t, 7);
-        }
 
-        if (cambioZona) {
-            batch.update(doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id), updatesZona);
-        }
-    });
+            if (cambioZona) {
+                operaciones.push({
+                    type: 'update',
+                    ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id),
+                    data: updatesZona
+                });
+            }
+        });
 
-    if (hayCambios) {
-        try { await batch.commit(); } catch (e) { console.error("Error al fijar asignaciones de la semana:", e); }
+        if (operaciones.length > 0) {
+            await ejecutarBatchSeguro(operaciones);
+        }
+    } catch (e) {
+        console.error("Error al fijar asignaciones de la semana:", e);
+    } finally {
+        congelandoEnProgreso = false;
     }
 }
 
 function recalcularStrikesTotales() {
-    congelarAsignacionesDesdeCorte();
+    if (grupoCargado && limpiezaCargada) {
+        congelarAsignacionesDesdeCorte();
+    }
     strikesAutomaticos = {};
     ultimosStrikes = {};
     participantesGrupo.forEach(p => {
@@ -2853,7 +3316,7 @@ function recalcularStrikesTotales() {
         ultimosStrikes[p] = 0;
     });
 
-    let minTime = Math.min(...zonasLimpiezaCache.map(z => obtenerLunes(new Date(z.fecha_base))));
+    let minTime = obtenerMinTimeZonas();
     if (zonasLimpiezaCache.length > 0 && isFinite(minTime)) {
         let t = minTime;
         let hoy = obtenerLunes(new Date());
@@ -2900,8 +3363,9 @@ function cargarListaLimpieza() {
         zonasLimpiezaCache = [];
         if (!snap.empty) {
             snap.forEach(d => { const z = d.data(); z.id = d.id; zonasLimpiezaCache.push(z); });
-            zonasLimpiezaCache.sort((a, b) => a.nombre_zona.localeCompare(b.nombre_zona));
+            zonasLimpiezaCache.sort(compararNombresZona);
         }
+        limpiezaCargada = true;
         recalcularStrikesTotales();
     });
 }
@@ -2913,7 +3377,7 @@ function renderVistaSemanaActual() {
     const tsActual = obtenerLunes(new Date());
     let html = '';
 
-    let minTime = Math.min(...zonasLimpiezaCache.map(z => obtenerLunes(new Date(z.fecha_base))));
+    let minTime = obtenerMinTimeZonas();
     if (zonasLimpiezaCache.length > 0 && isFinite(minTime)) {
         let t = minTime;
         while (t < tsActual) {
@@ -2925,11 +3389,11 @@ function renderVistaSemanaActual() {
                         html += `
                             <div class="item-lista" style="background-color: rgba(255, 0, 85, 0.12); padding: 10px; border-radius: 4px; border: 2px solid var(--arcade-red); margin-bottom: 8px;">
                                 <div class="item-info">
-                                    <span class="item-titulo" style="color: var(--arcade-red);">⚠️ ATRASADA: ${a.nombre_zona}</span>
+                                    <span class="item-titulo" style="color: var(--arcade-red);">⚠️ ATRASADA: ${escapeHtml(a.nombre_zona)}</span>
                                     <span class="item-detalle">Semana del ${new Date(t).toLocaleDateString()}</span>
                                 </div>
                                 <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px;">
-                                    <button type="button" class="btn-bizum" style="background:var(--arcade-red); color:white;" onclick="marcarLimpieza('${a.idZona}', ${t}, true, '${a.nombre_zona.replace(/'/g, "\\'")}')">HECHA TARDE</button>
+                                    <button type="button" class="btn-bizum" style="background:var(--arcade-red); color:white;" onclick="marcarLimpieza('${escapeJsAttr(a.idZona)}', ${t}, true, '${escapeJsAttr(a.nombre_zona)}')">HECHA TARDE</button>
                                 </div>
                             </div>`;
                     }
@@ -2946,7 +3410,7 @@ function renderVistaSemanaActual() {
         const esMi = a.leTocaA === nombreUsuario;
         let conf = obtenerConfirmacionSemana(a.zonaRef, tsActual);
         let estaHecha = !!conf;
-        let votosVar = (a.zonaRef.var_votos && Array.isArray(a.zonaRef.var_votos[tsActual])) ? a.zonaRef.var_votos[tsActual] : [];
+        let votosVar = obtenerVotosVarSemana(a.zonaRef, tsActual);
         const tagPermuta = a.esPermuta ? ` <span style="font-size:0.7em; color:var(--border-highlight);">🔄</span>` : '';
         
         let botonHTML = "";
@@ -2956,7 +3420,7 @@ function renderVistaSemanaActual() {
                 if (votosVar.includes(nombreUsuario)) {
                     varHTML = `<span style="color:var(--arcade-orange); font-family:var(--font-pixel); font-size:0.52em;">🚩 VOTADO (${votosVar.length}/2)</span>`;
                 } else {
-                    varHTML = `<button type="button" class="btn-bizum" style="background:var(--arcade-red); color:#fff; padding:4px 7px; font-size:7.5px; box-shadow: 0 2px 0 #80002a;" onclick="votarVar('${a.idZona}', ${tsActual}, '${a.leTocaA}', '${a.nombre_zona.replace(/'/g, "\\'")}')">🚩 VAR (${votosVar.length}/2)</button>`;
+                    varHTML = `<button type="button" class="btn-bizum" style="background:var(--arcade-red); color:#fff; padding:4px 7px; font-size:7.5px; box-shadow: 0 2px 0 #80002a;" onclick="votarVar('${escapeJsAttr(a.idZona)}', ${tsActual}, '${escapeJsAttr(a.leTocaA)}', '${escapeJsAttr(a.nombre_zona)}')">🚩 VAR (${votosVar.length}/2)</button>`;
                 }
             } else if (votosVar.length > 0) {
                 varHTML = `<span style="color:var(--arcade-orange); font-family:var(--font-pixel); font-size:0.52em;">👀 EN VAR (${votosVar.length}/2)</span>`;
@@ -2969,7 +3433,14 @@ function renderVistaSemanaActual() {
                 </div>`; 
         } 
         else if (esMi) { 
-            botonHTML = `<button type="button" class="btn-bizum" onclick="marcarLimpieza('${a.idZona}', ${tsActual}, false, '${a.nombre_zona.replace(/'/g, "\\'")}')">CONFIRMAR</button>`; 
+            const btnAusente = (a.responsables || []).length > 1
+                ? `<button type="button" class="btn-bizum" style="background:var(--bg-panel); color:var(--border-highlight); border-color:var(--border-highlight); box-shadow: 0 3px 0 #004d5a;" onclick="marcarAusenteSemana('${escapeJsAttr(a.idZona)}', ${tsActual})">✈️ AUSENTE</button>`
+                : '';
+            botonHTML = `
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                    ${btnAusente}
+                    <button type="button" class="btn-bizum" onclick="marcarLimpieza('${escapeJsAttr(a.idZona)}', ${tsActual}, false, '${escapeJsAttr(a.nombre_zona)}')">CONFIRMAR</button>
+                </div>`; 
         }
         else { 
             botonHTML = `<span style="color:var(--text-muted); font-size:0.85em;">Pendiente...</span>`; 
@@ -2978,14 +3449,14 @@ function renderVistaSemanaActual() {
         html += `
             <div class="item-lista ${esMi && !estaHecha ? 'mi-turno' : ''}">
                 <div class="item-info">
-                    <span class="item-titulo">${a.nombre_zona}${tagPermuta}</span>
+                    <span class="item-titulo">${escapeHtml(a.nombre_zona)}${tagPermuta}</span>
                     <span class="item-detalle">Frecuencia: cada ${a.freq == 1 ? 'semana' : a.freq + ' semanas'}</span>
                 </div>
                 <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px;">
-                    <div style="font-weight: 700; font-size: 1em; color: ${esMi ? 'var(--arcade-yellow)' : getColor(a.leTocaA)}">${esMi ? '▶ ¡TU TURNO!' : getAvatar(a.leTocaA) + ' ' + a.leTocaA}</div>
+                    <div style="font-weight: 700; font-size: 1em; color: ${esMi ? 'var(--arcade-yellow)' : getColor(a.leTocaA)}">${esMi ? '▶ ¡TU TURNO!' : getAvatar(a.leTocaA) + ' ' + escapeHtml(a.leTocaA)}</div>
                     <div style="display:flex; align-items:center; gap: 8px;">
                         ${botonHTML}
-                        <button type="button" style="background:none; border:none; box-shadow:none; width:auto; padding:0; cursor:pointer; font-size:1.1em; margin:0;" onclick='window.abrirEditarZona("${a.idZona}")'>✏️</button>
+                        <button type="button" style="background:none; border:none; box-shadow:none; width:auto; padding:0; cursor:pointer; font-size:1.1em; margin:0;" onclick="window.abrirEditarZona('${escapeJsAttr(a.idZona)}')">✏️</button>
                     </div>
                 </div>
             </div>`;
@@ -3019,8 +3490,10 @@ function construirHTMLCalendarioVisual(anio, mes, opciones = {}) {
 
     sem.forEach(lunesDate => {
         const tsLunes = lunesDate.getTime();
+        const claveLunes = formatearClaveSemana(tsLunes);
         const esActual = tsLunes === hoyLunes;
-        const estaBloqueada = tsSemanaBloqueada !== null && tsLunes === tsSemanaBloqueada;
+        const esPasadaInteractiva = interactivo && tsLunes < hoyLunes;
+        const estaBloqueada = esPasadaInteractiva || (tsSemanaBloqueada !== null && tsLunes === tsSemanaBloqueada);
         const estaSeleccionada = tsSemanaSeleccionada !== null && tsLunes === tsSemanaSeleccionada;
 
         let clasesFila = 'cal-week-row';
@@ -3041,9 +3514,10 @@ function construirHTMLCalendarioVisual(anio, mes, opciones = {}) {
 
         const asigs = calcularAsignacionesParaSemana(lunesDate);
         let pillsHtml = '<div class="cal-pills-row">';
+        const resaltesSemana = resaltesIntercambio && (resaltesIntercambio[claveLunes] || resaltesIntercambio[tsLunes]);
 
-        if (resaltesIntercambio && resaltesIntercambio[tsLunes]) {
-            resaltesIntercambio[tsLunes].forEach(r => {
+        if (resaltesSemana) {
+            resaltesSemana.forEach(r => {
                 pillsHtml += `
                     <div class="cal-task-pill" style="border-top-color: ${r.color}; border-color: ${r.color}; background: rgba(255, 190, 11, 0.14);">
                         <span class="cal-pill-zone">🔄 ${r.zona}</span>
@@ -3058,8 +3532,8 @@ function construirHTMLCalendarioVisual(anio, mes, opciones = {}) {
                 const iconoSwap = a.esPermuta ? ' 🔄' : '';
                 pillsHtml += `
                     <div class="cal-task-pill" style="border-top-color: ${cUser};">
-                        <span class="cal-pill-zone">${a.nombre_zona}${iconoSwap}</span>
-                        <span class="cal-pill-user" style="color:${cUser};">${getAvatar(a.leTocaA)} ${a.leTocaA}</span>
+                        <span class="cal-pill-zone">${escapeHtml(a.nombre_zona)}${iconoSwap}</span>
+                        <span class="cal-pill-user" style="color:${cUser};">${getAvatar(a.leTocaA)} ${escapeHtml(a.leTocaA)}</span>
                     </div>`;
             });
         }
@@ -3075,7 +3549,7 @@ function construirHTMLCalendarioVisual(anio, mes, opciones = {}) {
     if (!resaltesIntercambio && participantesGrupo.length > 0) {
         html += `<div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:8px; padding-top:6px; border-top:1px dashed #262b44; font-size:0.78em;">`;
         participantesGrupo.forEach(p => {
-            html += `<span style="color:${getColor(p)}; font-weight:700;">● ${getAvatar(p)} ${p}</span>`;
+            html += `<span style="color:${getColor(p)}; font-weight:700;">● ${getAvatar(p)} ${escapeHtml(p)}</span>`;
         });
         html += `</div>`;
     }
@@ -3118,7 +3592,7 @@ function renderCalendarioMensual() {
             let conf = obtenerConfirmacionSemana(a.zonaRef, l.getTime()); 
             let check = conf ? (String(conf).includes('_Tarde') ? '☑️ ' : '✅ ') : '';
             const tagSwap = a.esPermuta ? ' 🔄' : '';
-            html += `<div style="display:flex; justify-content:space-between; margin-bottom:6px; ${esM && !conf ? 'background: rgba(46, 196, 182, 0.12); padding: 4px 8px; border-radius: 2px; border-left: 3px solid var(--arcade-green);' : 'padding: 4px 8px;'}"><span style="font-weight:600;">${a.nombre_zona}${tagSwap}</span><span style="color:${esM && !conf ? 'var(--arcade-yellow)' : getColor(a.leTocaA)}; font-weight:700;">${check}${esM ? '¡Te toca!' : getAvatar(a.leTocaA) + ' ' + a.leTocaA}</span></div>`;
+            html += `<div style="display:flex; justify-content:space-between; margin-bottom:6px; ${esM && !conf ? 'background: rgba(46, 196, 182, 0.12); padding: 4px 8px; border-radius: 2px; border-left: 3px solid var(--arcade-green);' : 'padding: 4px 8px;'}"><span style="font-weight:600;">${escapeHtml(a.nombre_zona)}${tagSwap}</span><span style="color:${esM && !conf ? 'var(--arcade-yellow)' : getColor(a.leTocaA)}; font-weight:700;">${check}${esM ? '¡Te toca!' : getAvatar(a.leTocaA) + ' ' + escapeHtml(a.leTocaA)}</span></div>`;
         });
         htmlTotal += html + `</div>`;
     });
@@ -3142,6 +3616,7 @@ function formatearRangoSemana(tsLunes) {
 }
 
 document.getElementById('btnAbrirIntercambio').addEventListener('click', async () => {
+    menuPerfil.classList.add('hidden');
     if (zonasLimpiezaCache.length === 0) {
         return await window.mostrarAlerta("Sin tareas", "Primero debéis crear al menos una zona de limpieza.");
     }
@@ -3166,6 +3641,337 @@ document.getElementById('btnCerrarIntercambio').addEventListener('click', () => 
     window.playRetroSound('blip');
     document.body.style.overflow = 'auto';
     document.getElementById('modalIntercambioOverlay').classList.add('hidden');
+});
+
+// --- MODO VACACIONES: REUBICAR TODAS LAS TAREAS DE UN RANGO DE FECHAS ---
+let cambiosVacacionesPendientes = [];
+
+function parsearInputFechaLocal(strFecha) {
+    if (!strFecha || !/^\d{4}-\d{2}-\d{2}$/.test(strFecha)) return null;
+    const [y, m, d] = strFecha.split('-').map(Number);
+    return new Date(y, m - 1, d, 0, 0, 0, 0);
+}
+
+function formatearFechaInputLocal(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function calcularPlanVacaciones(strDesde, strHasta) {
+    const dDesde = parsearInputFechaLocal(strDesde);
+    const dHasta = parsearInputFechaLocal(strHasta);
+    if (!dDesde || !dHasta) return { error: "Selecciona las fechas de inicio y fin.", cambios: [], sinSustituto: [] };
+    if (dHasta < dDesde) return { error: "La fecha 'Hasta' no puede ser anterior a 'Desde'.", cambios: [], sinSustituto: [] };
+
+    const tsHoy = obtenerLunes(new Date());
+    const tsInicio = Math.max(tsHoy, obtenerLunes(dDesde));
+    const tsFin = obtenerLunes(dHasta);
+    if (tsFin < tsHoy) {
+        return { error: "Solo puedes programar vacaciones para esta semana o semanas futuras.", cambios: [], sinSustituto: [] };
+    }
+
+    const cambios = [];
+    const sinSustituto = [];
+    const slotsUsados = new Set();
+
+    let t = tsInicio;
+    while (t <= tsFin) {
+        const asigs = calcularAsignacionesParaSemana(new Date(t));
+        const misTareas = asigs.filter(a => a.leTocaA === nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, t));
+
+        misTareas.forEach(a => {
+            const claveOrigen = formatearClaveSemana(t);
+            // Buscamos el primer turno de otro compañero en esta misma zona a partir de la semana siguiente a volver de vacaciones
+            const siguiente = buscarSiguienteTurnoSustituto(a.idZona, sumarDiasCalendario(tsFin, 7), slotsUsados, 30);
+
+            if (siguiente) {
+                cambios.push({
+                    idZona: a.idZona,
+                    nombreZona: a.nombre_zona,
+                    tsOrigen: t,
+                    claveOrigen,
+                    tsDestino: siguiente.tsDestino,
+                    claveDestino: siguiente.claveDestino,
+                    sustituto: siguiente.sustituto
+                });
+            } else {
+                sinSustituto.push({ nombreZona: a.nombre_zona, tsOrigen: t });
+            }
+        });
+
+        t = sumarDiasCalendario(t, 7);
+    }
+
+    return { error: null, cambios, sinSustituto };
+}
+
+function actualizarPreviewVacaciones() {
+    const inpDesde = document.getElementById('vacacionesDesde');
+    const inpHasta = document.getElementById('vacacionesHasta');
+    const preview = document.getElementById('vacacionesResumenPreview');
+    const btnConf = document.getElementById('btnConfirmarVacaciones');
+    if (!inpDesde || !inpHasta || !preview || !btnConf) return;
+
+    const plan = calcularPlanVacaciones(inpDesde.value, inpHasta.value);
+    cambiosVacacionesPendientes = plan.cambios || [];
+
+    if (plan.error) {
+        preview.innerHTML = `<span style="color:var(--arcade-orange);">⚠️ ${escapeHtml(plan.error)}</span>`;
+        btnConf.disabled = true;
+        return;
+    }
+
+    if (plan.cambios.length === 0 && plan.sinSustituto.length === 0) {
+        preview.innerHTML = `<span style="color:var(--arcade-green);">✅ No tienes ninguna tarea pendiente en esas semanas. ¡Disfruta!</span>`;
+        btnConf.disabled = true;
+        return;
+    }
+
+    let html = '';
+    if (plan.cambios.length > 0) {
+        html += `<div style="color:var(--arcade-yellow); font-weight:700; margin-bottom:6px;">📋 Se reubicarán ${plan.cambios.length} tarea${plan.cambios.length > 1 ? 's' : ''}:</div>`;
+        plan.cambios.forEach(c => {
+            html += `
+                <div style="border-left: 3px solid var(--border-highlight); padding-left: 8px; margin-bottom: 8px;">
+                    <div><b>${escapeHtml(c.nombreZona)}</b> (${formatearRangoSemana(c.tsOrigen)})</div>
+                    <div style="color:var(--text-muted); font-size:0.92em;">
+                        ➔ Limpia <b style="color:${getColor(c.sustituto)};">${getAvatar(c.sustituto)} ${escapeHtml(c.sustituto)}</b> · Tú la harás el <b>${formatearRangoSemana(c.tsDestino)}</b>
+                    </div>
+                </div>`;
+        });
+    }
+    if (plan.sinSustituto.length > 0) {
+        html += `<div style="color:var(--arcade-orange); margin-top:6px;">⚠️ Sin sustituto disponible para: ${plan.sinSustituto.map(s => `${escapeHtml(s.nombreZona)} (${formatearRangoSemana(s.tsOrigen)})`).join(', ')}.</div>`;
+    }
+
+    preview.innerHTML = html;
+    btnConf.disabled = plan.cambios.length === 0;
+}
+
+function obtenerVacacionesActivasUsuario() {
+    const mapa = datosGrupoCache.vacaciones_activas || {};
+    const vac = mapa[nombreUsuario];
+    if (!vac || !Array.isArray(vac.cambios) || vac.cambios.length === 0) return null;
+    const claveHoy = formatearClaveSemana(new Date());
+    const tieneVigentes = vac.cambios.some(c => (c.claveOrigen >= claveHoy || c.claveDestino >= claveHoy));
+    return tieneVigentes ? vac : null;
+}
+
+function actualizarEstadoBotonVacaciones() {
+    const btn = document.getElementById('btnAbrirVacaciones');
+    if (!btn) return;
+    const vac = obtenerVacacionesActivasUsuario();
+    if (vac) {
+        btn.innerText = `🏖️ VACACIONES ACTIVAS (${vac.cambios.length})`;
+        btn.style.borderColor = 'var(--arcade-yellow)';
+        btn.style.color = 'var(--arcade-yellow)';
+    } else {
+        btn.innerText = '🏖️ MODO VACACIONES';
+        btn.style.borderColor = '';
+        btn.style.color = '';
+    }
+}
+
+function renderBannerVacacionesActivasEnModal() {
+    const box = document.getElementById('vacacionesActivasBox');
+    const det = document.getElementById('vacacionesActivasDetalle');
+    if (!box || !det) return;
+
+    const vac = obtenerVacacionesActivasUsuario();
+    if (!vac) {
+        box.classList.add('hidden');
+        det.innerHTML = '';
+        return;
+    }
+
+    let html = `<div style="margin-bottom:6px; color:var(--text-main);">Tienes <b>${vac.cambios.length}</b> tarea${vac.cambios.length > 1 ? 's' : ''} reubicada${vac.cambios.length > 1 ? 's' : ''} (${escapeHtml(vac.desde || '')} a ${escapeHtml(vac.hasta || '')}):</div>`;
+    vac.cambios.forEach(c => {
+        html += `<div style="color:var(--text-muted); font-size:0.92em;">• <b>${escapeHtml(c.nombreZona)}</b>: ${formatearRangoSemana(c.tsOrigen)} ⇄ ${formatearRangoSemana(c.tsDestino)} (<span style="color:${getColor(c.sustituto)};">${escapeHtml(c.sustituto)}</span>)</div>`;
+    });
+    det.innerHTML = html;
+    box.classList.remove('hidden');
+}
+
+document.getElementById('btnAbrirVacaciones').addEventListener('click', async () => {
+    if (zonasLimpiezaCache.length === 0) {
+        return await window.mostrarAlerta("Sin tareas", "Primero debéis crear al menos una zona de limpieza.");
+    }
+    window.playRetroSound('blip');
+    const hoy = new Date();
+    const enUnaSemana = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 6);
+    const inpDesde = document.getElementById('vacacionesDesde');
+    const inpHasta = document.getElementById('vacacionesHasta');
+    const minStr = formatearFechaInputLocal(new Date(obtenerLunes(hoy)));
+    inpDesde.min = minStr;
+    inpHasta.min = minStr;
+    inpDesde.value = formatearFechaInputLocal(hoy);
+    inpHasta.value = formatearFechaInputLocal(enUnaSemana);
+
+    renderBannerVacacionesActivasEnModal();
+    actualizarPreviewVacaciones();
+    document.body.style.overflow = 'hidden';
+    document.getElementById('modalVacacionesOverlay').classList.remove('hidden');
+});
+
+document.getElementById('btnCerrarVacaciones').addEventListener('click', () => {
+    window.playRetroSound('blip');
+    document.body.style.overflow = 'auto';
+    document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+});
+
+document.getElementById('vacacionesDesde').addEventListener('change', actualizarPreviewVacaciones);
+document.getElementById('vacacionesHasta').addEventListener('change', actualizarPreviewVacaciones);
+
+document.getElementById('btnDeshacerVacaciones').addEventListener('click', async () => {
+    const vac = obtenerVacacionesActivasUsuario();
+    if (!vac) return;
+
+    const seguro = await window.mostrarConfirmacion(
+        "↩️ Deshacer Vacaciones",
+        `¿Seguro que quieres deshacer tus vacaciones y restaurar las ${vac.cambios.length} tarea${vac.cambios.length > 1 ? 's' : ''} a su estado original?`
+    );
+    if (!seguro) return;
+
+    const btn = document.getElementById('btnDeshacerVacaciones');
+    btn.disabled = true;
+    btn.innerText = "DESHACIENDO...";
+
+    try {
+        const updatesPorZona = {};
+        let revertidas = 0;
+        let omitidasConfirmadas = 0;
+
+        vac.cambios.forEach(c => {
+            const zObj = zonasLimpiezaCache.find(z => z.id === c.idZona);
+            if (!zObj) return;
+
+            const yaHechaOrigen = !!obtenerConfirmacionSemana(zObj, c.tsOrigen);
+            const yaHechaDestino = !!obtenerConfirmacionSemana(zObj, c.tsDestino);
+            if (yaHechaOrigen || yaHechaDestino) {
+                omitidasConfirmadas++;
+                return;
+            }
+
+            if (!updatesPorZona[c.idZona]) updatesPorZona[c.idZona] = {};
+            updatesPorZona[c.idZona][`permutas_semana.${c.claveOrigen}`] = c.prevOrigen ? c.prevOrigen : deleteField();
+            updatesPorZona[c.idZona][`permutas_semana.${c.claveDestino}`] = c.prevDestino ? c.prevDestino : deleteField();
+            revertidas++;
+        });
+
+        const operaciones = Object.keys(updatesPorZona).map(idZona => ({
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona),
+            data: updatesPorZona[idZona]
+        }));
+
+        operaciones.push({
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual),
+            data: { [`vacaciones_activas.${nombreUsuario}`]: deleteField() }
+        });
+
+        await ejecutarBatchSeguro(operaciones);
+        window.playRetroSound('hit');
+
+        await registrarActividad(
+            `↩️ **${nombreUsuario}** deshizo su Modo Vacaciones y restauró ${revertidas} turno${revertidas !== 1 ? 's' : ''} original${revertidas !== 1 ? 'es' : ''}.`,
+            "↩️"
+        );
+
+        document.body.style.overflow = 'auto';
+        document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+
+        const msgExtra = omitidasConfirmadas > 0
+            ? `\n\n(${omitidasConfirmadas} tarea${omitidasConfirmadas > 1 ? 's' : ''} no se revirtió porque ya estaba confirmada como limpia.)`
+            : '';
+        await window.mostrarAlerta("Vacaciones deshechas", `Se han restaurado tus turnos originales (${revertidas} tarea${revertidas !== 1 ? 's' : ''}).${msgExtra}`);
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudieron deshacer las vacaciones.");
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "↩️ DESHACER MIS VACACIONES";
+    }
+});
+
+document.getElementById('btnConfirmarVacaciones').addEventListener('click', async () => {
+    if (!cambiosVacacionesPendientes || cambiosVacacionesPendientes.length === 0) return;
+
+    const btn = document.getElementById('btnConfirmarVacaciones');
+    btn.disabled = true;
+    btn.innerText = "APLICANDO...";
+
+    try {
+        const updatesPorZona = {};
+        const clavesAfectadas = new Set();
+        const cambiosGuardados = [];
+
+        cambiosVacacionesPendientes.forEach(c => {
+            const zObj = zonasLimpiezaCache.find(z => z.id === c.idZona);
+            const prevOrigen = zObj ? (obtenerPermutaAisladaSemana(zObj, c.tsOrigen) || null) : null;
+            const prevDestino = zObj ? (obtenerPermutaAisladaSemana(zObj, c.tsDestino) || null) : null;
+
+            if (!updatesPorZona[c.idZona]) updatesPorZona[c.idZona] = {};
+            updatesPorZona[c.idZona][`permutas_semana.${c.claveOrigen}`] = c.sustituto;
+            updatesPorZona[c.idZona][`permutas_semana.${c.claveDestino}`] = nombreUsuario;
+            clavesAfectadas.add(`${c.idZona}|${c.claveOrigen}`);
+            clavesAfectadas.add(`${c.idZona}|${c.claveDestino}`);
+
+            cambiosGuardados.push({
+                ...c,
+                prevOrigen,
+                prevDestino
+            });
+        });
+
+        const operaciones = Object.keys(updatesPorZona).map(idZona => ({
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona),
+            data: updatesPorZona[idZona]
+        }));
+
+        // Guardamos el registro de vacaciones activas para poder deshacerlas con 1 clic
+        const prevVac = obtenerVacacionesActivasUsuario();
+        const cambiosAcumulados = prevVac ? [...prevVac.cambios, ...cambiosGuardados] : cambiosGuardados;
+        operaciones.push({
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual),
+            data: {
+                [`vacaciones_activas.${nombreUsuario}`]: {
+                    desde: document.getElementById('vacacionesDesde').value,
+                    hasta: document.getElementById('vacacionesHasta').value,
+                    fecha: Date.now(),
+                    cambios: cambiosAcumulados
+                }
+            }
+        });
+
+        agregarBorradoSolicitudesConflictivas(operaciones, clavesAfectadas);
+
+        await ejecutarBatchSeguro(operaciones);
+        window.playRetroSound('powerup');
+
+        const resumenTexto = cambiosVacacionesPendientes
+            .map(c => `"${c.nombreZona}" (${formatearRangoSemana(c.tsOrigen)} ⇄ ${formatearRangoSemana(c.tsDestino)} con **${c.sustituto}**)`)
+            .join(', ');
+
+        await registrarActividad(
+            `🏖️ **${nombreUsuario}** activó Modo Vacaciones y reubicó ${cambiosVacacionesPendientes.length} tarea${cambiosVacacionesPendientes.length > 1 ? 's' : ''}: ${resumenTexto}.`,
+            "🏖️"
+        );
+
+        document.body.style.overflow = 'auto';
+        document.getElementById('modalVacacionesOverlay').classList.add('hidden');
+        await window.mostrarAlerta("¡Vacaciones aplicadas!", `Se han reubicado tus ${cambiosVacacionesPendientes.length} tarea${cambiosVacacionesPendientes.length > 1 ? 's' : ''} automáticamente para después de tu vuelta. Puedes deshacerlo en cualquier momento desde el mismo botón.`);
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudieron aplicar los cambios de vacaciones.");
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "APLICAR VACACIONES";
+    }
 });
 
 document.getElementById('btnSwapMesAnt').addEventListener('click', () => {
@@ -3225,11 +4031,11 @@ function renderPasoAsistenteSwap() {
         labelSel.innerText = "Tus tareas asignadas en esa semana:";
 
         const misTareas = calcularAsignacionesParaSemana(new Date(swapState.tsSemanaOrigen))
-            .filter(a => a.leTocaA === nombreUsuario);
+            .filter(a => a.leTocaA === nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, swapState.tsSemanaOrigen));
 
         let htmlOpts = '';
         misTareas.forEach(t => {
-            htmlOpts += `<option value="${t.idZona}">${t.nombre_zona}</option>`;
+            htmlOpts += `<option value="${escapeHtml(t.idZona)}">${escapeHtml(t.nombre_zona)}</option>`;
         });
         selectEl.innerHTML = htmlOpts;
     } else if (swapState.paso === 3) {
@@ -3248,17 +4054,17 @@ function renderPasoAsistenteSwap() {
         btnConf.innerText = "ENVIAR SOLICITUD";
 
         resumenEl.innerHTML = `
-            <div>📤 <b>Cedes:</b> ${swapState.nombreZonaOrigen} (${formatearRangoSemana(swapState.tsSemanaOrigen)})</div>
+            <div>📤 <b>Cedes:</b> ${escapeHtml(swapState.nombreZonaOrigen)} (${formatearRangoSemana(swapState.tsSemanaOrigen)})</div>
             <div style="margin-top:4px;">📥 <b>Semana destino:</b> ${formatearRangoSemana(swapState.tsSemanaDestino)}</div>
         `;
         labelSel.innerText = "Tareas de tus compañeros en esa semana:";
 
         const tareasCompis = calcularAsignacionesParaSemana(new Date(swapState.tsSemanaDestino))
-            .filter(a => a.leTocaA !== nombreUsuario);
+            .filter(a => a.leTocaA !== nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, swapState.tsSemanaDestino));
 
         let htmlOpts = '';
         tareasCompis.forEach(t => {
-            htmlOpts += `<option value="${t.idZona}|${t.leTocaA}|${t.nombre_zona}">${t.nombre_zona} — ${getAvatar(t.leTocaA)} ${t.leTocaA}</option>`;
+            htmlOpts += `<option value="${escapeHtml(t.idZona)}" data-compi="${escapeHtml(t.leTocaA)}" data-zona="${escapeHtml(t.nombre_zona)}">${escapeHtml(t.nombre_zona)} — ${getAvatar(t.leTocaA)} ${escapeHtml(t.leTocaA)}</option>`;
         });
         selectEl.innerHTML = htmlOpts;
     }
@@ -3266,12 +4072,16 @@ function renderPasoAsistenteSwap() {
 
 window.seleccionarSemanaSwap = async function(tsLunes) {
     window.playRetroSound('blip');
+    const tsHoy = obtenerLunes(new Date());
+    if (tsLunes < tsHoy) {
+        return await window.mostrarAlerta("Semana pasada", "Solo puedes intercambiar tareas de esta semana o semanas futuras.");
+    }
     if (swapState.paso === 1) {
         const misTareas = calcularAsignacionesParaSemana(new Date(tsLunes))
-            .filter(a => a.leTocaA === nombreUsuario);
+            .filter(a => a.leTocaA === nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, tsLunes));
 
         if (misTareas.length === 0) {
-            return await window.mostrarAlerta("Sin tareas tuyas", "En la semana seleccionada no tienes ninguna tarea de limpieza asignada.");
+            return await window.mostrarAlerta("Sin tareas disponibles", "En la semana seleccionada no tienes ninguna tarea pendiente de limpieza asignada.");
         }
         swapState.tsSemanaOrigen = tsLunes;
         swapState.paso = 2;
@@ -3279,10 +4089,10 @@ window.seleccionarSemanaSwap = async function(tsLunes) {
     } else if (swapState.paso === 3) {
         if (tsLunes === swapState.tsSemanaOrigen) return;
         const tareasCompis = calcularAsignacionesParaSemana(new Date(tsLunes))
-            .filter(a => a.leTocaA !== nombreUsuario);
+            .filter(a => a.leTocaA !== nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, tsLunes));
 
         if (tareasCompis.length === 0) {
-            return await window.mostrarAlerta("Sin compañeros disponibles", "En esa semana no hay tareas asignadas a otros compañeros.");
+            return await window.mostrarAlerta("Sin compañeros disponibles", "En esa semana no hay tareas pendientes asignadas a otros compañeros.");
         }
         swapState.tsSemanaDestino = tsLunes;
         swapState.paso = 4;
@@ -3311,10 +4121,10 @@ document.getElementById('btnSwapConfirmarPaso').addEventListener('click', async 
         swapState.paso = 3;
         renderPasoAsistenteSwap();
     } else if (swapState.paso === 4) {
-        const [idZDest, compDest, nomZDest] = selectEl.value.split('|');
-        swapState.idZonaDestino = idZDest;
-        swapState.destinatario = compDest;
-        swapState.nombreZonaDestino = nomZDest;
+        const optSel = selectEl.options[selectEl.selectedIndex];
+        swapState.idZonaDestino = selectEl.value;
+        swapState.destinatario = optSel ? optSel.getAttribute('data-compi') : '';
+        swapState.nombreZonaDestino = optSel ? optSel.getAttribute('data-zona') : 'Tarea';
 
         const btn = document.getElementById('btnSwapConfirmarPaso');
         btn.disabled = true;
@@ -3386,43 +4196,62 @@ function renderBuzonSolicitudes() {
     pendientes.forEach(sol => {
         const esParaMi = sol.destinatario === nombreUsuario;
         const esMia = sol.solicitante === nombreUsuario;
-        const dMes = new Date(sol.tsSemanaOrigen);
+        const tsOrigen = obtenerLunes(sol.tsSemanaOrigen);
+        const tsDestino = obtenerLunes(sol.tsSemanaDestino);
+        const dMesOrigen = new Date(tsOrigen);
+        const dMesDestino = new Date(tsDestino);
 
         const resaltes = {};
-        resaltes[sol.tsSemanaOrigen] = [
+        const claveOrigenPreview = formatearClaveSemana(tsOrigen);
+        const claveDestinoPreview = formatearClaveSemana(tsDestino);
+        resaltes[claveOrigenPreview] = [
             {
-                zona: sol.nombreZonaOrigen,
-                usuario: `➔ ${getAvatar(sol.destinatario)} ${sol.destinatario}`,
+                zona: escapeHtml(sol.nombreZonaOrigen),
+                usuario: `➔ ${getAvatar(sol.destinatario)} ${escapeHtml(sol.destinatario)}`,
                 color: getColor(sol.destinatario)
             }
         ];
-        resaltes[sol.tsSemanaDestino] = [
+        resaltes[claveDestinoPreview] = [
             {
-                zona: sol.nombreZonaDestino,
-                usuario: `➔ ${getAvatar(sol.solicitante)} ${sol.solicitante}`,
+                zona: escapeHtml(sol.nombreZonaDestino),
+                usuario: `➔ ${getAvatar(sol.solicitante)} ${escapeHtml(sol.solicitante)}`,
                 color: getColor(sol.solicitante)
             }
         ];
 
-        const calHTML = construirHTMLCalendarioVisual(dMes.getFullYear(), dMes.getMonth(), {
+        const mismoMes = dMesOrigen.getFullYear() === dMesDestino.getFullYear() && dMesOrigen.getMonth() === dMesDestino.getMonth();
+        let calHTML = construirHTMLCalendarioVisual(dMesOrigen.getFullYear(), dMesOrigen.getMonth(), {
             interactivo: false,
             resaltesIntercambio: resaltes
         });
+        let tituloPreview = NOMBRES_MESES[dMesOrigen.getMonth()];
+
+        if (!mismoMes) {
+            tituloPreview = `${NOMBRES_MESES[dMesOrigen.getMonth()]} y ${NOMBRES_MESES[dMesDestino.getMonth()]}`;
+            calHTML += `
+                <div style="font-size:0.72em; color:var(--arcade-yellow); margin:8px 0 4px 0; font-weight:700;">
+                    📅 ${NOMBRES_MESES[dMesDestino.getMonth()]} ${dMesDestino.getFullYear()}:
+                </div>` +
+                construirHTMLCalendarioVisual(dMesDestino.getFullYear(), dMesDestino.getMonth(), {
+                    interactivo: false,
+                    resaltesIntercambio: resaltes
+                });
+        }
 
         let botonesAccion = '';
         if (esParaMi) {
             botonesAccion = `
                 <div style="display:flex; gap:8px; margin-top:12px;">
-                    <button type="button" style="margin:0; flex:1; background:var(--arcade-green); color:#000;" onclick="responderSolicitudIntercambio('${sol.id}', true)">✅ ACEPTAR</button>
-                    <button type="button" class="btn-rojo-arcade" style="margin:0; flex:1;" onclick="responderSolicitudIntercambio('${sol.id}', false)">❌ RECHAZAR</button>
+                    <button type="button" style="margin:0; flex:1; background:var(--arcade-green); color:#000;" onclick="responderSolicitudIntercambio('${escapeJsAttr(sol.id)}', true)">✅ ACEPTAR</button>
+                    <button type="button" class="btn-rojo-arcade" style="margin:0; flex:1;" onclick="responderSolicitudIntercambio('${escapeJsAttr(sol.id)}', false)">❌ RECHAZAR</button>
                 </div>`;
         } else if (esMia) {
             botonesAccion = `
                 <div style="margin-top:10px;">
-                    <button type="button" class="btn-secundario" style="margin:0; padding:8px; font-size:8.5px;" onclick="responderSolicitudIntercambio('${sol.id}', false, true)">🗑️ CANCELAR MI SOLICITUD</button>
+                    <button type="button" class="btn-secundario" style="margin:0; padding:8px; font-size:8.5px;" onclick="responderSolicitudIntercambio('${escapeJsAttr(sol.id)}', false, true)">🗑️ CANCELAR MI SOLICITUD</button>
                 </div>`;
         } else {
-            botonesAccion = `<p style="font-size:0.78em; color:var(--text-muted); text-align:center; margin:8px 0 0 0;">Esperando respuesta de ${sol.destinatario}...</p>`;
+            botonesAccion = `<p style="font-size:0.78em; color:var(--text-muted); text-align:center; margin:8px 0 0 0;">Esperando respuesta de ${escapeHtml(sol.destinatario)}...</p>`;
         }
 
         html += `
@@ -3431,13 +4260,13 @@ function renderBuzonSolicitudes() {
                     ${esParaMi ? '📥 SOLICITUD PARA TI' : '📤 PROPUESTA EN CURSO'}
                 </div>
                 <div style="font-size:0.92em; line-height:1.4; margin-bottom:10px;">
-                    <b style="color:${getColor(sol.solicitante)};">${getAvatar(sol.solicitante)} ${sol.solicitante}</b> propone cambiar su turno de 
-                    <b>${sol.nombreZonaOrigen}</b> (${formatearRangoSemana(sol.tsSemanaOrigen)}) por el turno de 
-                    <b>${sol.nombreZonaDestino}</b> (${formatearRangoSemana(sol.tsSemanaDestino)}) de 
-                    <b style="color:${getColor(sol.destinatario)};">${getAvatar(sol.destinatario)} ${sol.destinatario}</b>.
+                    <b style="color:${getColor(sol.solicitante)};">${getAvatar(sol.solicitante)} ${escapeHtml(sol.solicitante)}</b> propone cambiar su turno de 
+                    <b>${escapeHtml(sol.nombreZonaOrigen)}</b> (${formatearRangoSemana(tsOrigen)}) por el turno de 
+                    <b>${escapeHtml(sol.nombreZonaDestino)}</b> (${formatearRangoSemana(tsDestino)}) de 
+                    <b style="color:${getColor(sol.destinatario)};">${getAvatar(sol.destinatario)} ${escapeHtml(sol.destinatario)}</b>.
                 </div>
                 <div style="font-size:0.75em; color:var(--border-highlight); margin-bottom:6px; font-weight:700;">
-                    📅 Vista previa de los cambios sugeridos (${NOMBRES_MESES[dMes.getMonth()]}):
+                    📅 Vista previa de los cambios sugeridos (${tituloPreview}):
                 </div>
                 ${calHTML}
                 ${botonesAccion}
@@ -3454,22 +4283,75 @@ window.responderSolicitudIntercambio = async function(idSolicitud, aceptar, esCa
 
     try {
         if (aceptar) {
-            const batch = writeBatch(db);
+            const tsHoy = obtenerLunes(new Date());
+            const tsOrigen = obtenerLunes(sol.tsSemanaOrigen);
+            const tsDestino = obtenerLunes(sol.tsSemanaDestino);
+
+            if (tsOrigen < tsHoy || tsDestino < tsHoy) {
+                await deleteDoc(doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id));
+                return await window.mostrarAlerta("Solicitud caducada", "Una de las semanas del intercambio ya ha pasado. Se ha eliminado la solicitud.");
+            }
+
+            const asigsOrigen = calcularAsignacionesParaSemana(new Date(tsOrigen));
+            const asigsDestino = calcularAsignacionesParaSemana(new Date(tsDestino));
+            const aOri = asigsOrigen.find(a => a.idZona === sol.idZonaOrigen);
+            const aDest = asigsDestino.find(a => a.idZona === sol.idZonaDestino);
+
+            if (!aOri || !aDest || aOri.leTocaA !== sol.solicitante || aDest.leTocaA !== sol.destinatario) {
+                await deleteDoc(doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id));
+                return await window.mostrarAlerta("Turnos modificados", "Los turnos de esas semanas cambiaron desde que se envió la solicitud. Se ha cancelado automáticamente.");
+            }
+
+            if (obtenerConfirmacionSemana(aOri.zonaRef, tsOrigen) || obtenerConfirmacionSemana(aDest.zonaRef, tsDestino)) {
+                await deleteDoc(doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id));
+                return await window.mostrarAlerta("Tarea ya completada", "Una de las tareas ya ha sido marcada como completada y no se puede intercambiar.");
+            }
+
+            const claveOrigen = formatearClaveSemana(tsOrigen);
+            const claveDestino = formatearClaveSemana(tsDestino);
+            const operaciones = [];
+
             const refOrigen = doc(db, "grupos", idPisoActual, "zonas_limpieza", sol.idZonaOrigen);
             const refDestino = doc(db, "grupos", idPisoActual, "zonas_limpieza", sol.idZonaDestino);
 
-            batch.update(refOrigen, {
-                [`permutas_semana.${sol.tsSemanaOrigen}`]: sol.destinatario
-            });
-            batch.update(refDestino, {
-                [`permutas_semana.${sol.tsSemanaDestino}`]: sol.solicitante
-            });
-            batch.delete(doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id));
+            if (sol.idZonaOrigen === sol.idZonaDestino) {
+                operaciones.push({
+                    type: 'update',
+                    ref: refOrigen,
+                    data: {
+                        [`permutas_semana.${claveOrigen}`]: sol.destinatario,
+                        [`permutas_semana.${claveDestino}`]: sol.solicitante
+                    }
+                });
+            } else {
+                operaciones.push({
+                    type: 'update',
+                    ref: refOrigen,
+                    data: { [`permutas_semana.${claveOrigen}`]: sol.destinatario }
+                });
+                operaciones.push({
+                    type: 'update',
+                    ref: refDestino,
+                    data: { [`permutas_semana.${claveDestino}`]: sol.solicitante }
+                });
+            }
 
-            await batch.commit();
+            // Borramos esta solicitud y cualquier otra pendiente que choque con alguno de estos dos turnos
+            operaciones.push({
+                type: 'delete',
+                ref: doc(db, "grupos", idPisoActual, "solicitudes_intercambio", sol.id)
+            });
+
+            agregarBorradoSolicitudesConflictivas(
+                operaciones,
+                new Set([`${sol.idZonaOrigen}|${claveOrigen}`, `${sol.idZonaDestino}|${claveDestino}`]),
+                sol.id
+            );
+
+            await ejecutarBatchSeguro(operaciones);
             window.playRetroSound('powerup');
             await registrarActividad(
-                `🤝 **${sol.destinatario}** aceptó el intercambio con **${sol.solicitante}**: "${sol.nombreZonaOrigen}" (${formatearRangoSemana(sol.tsSemanaOrigen)}) ⇄ "${sol.nombreZonaDestino}" (${formatearRangoSemana(sol.tsSemanaDestino)}).`,
+                `🤝 **${sol.destinatario}** aceptó el intercambio con **${sol.solicitante}**: "${sol.nombreZonaOrigen}" (${formatearRangoSemana(tsOrigen)}) ⇄ "${sol.nombreZonaDestino}" (${formatearRangoSemana(tsDestino)}).`,
                 "✅"
             );
             await window.mostrarAlerta("¡Intercambio completado!", "Se han actualizado los turnos de esas dos semanas sin alterar el resto del calendario.");
@@ -3752,7 +4634,7 @@ function generarRankingGlobal() {
                 <div style="flex: 1; padding-right: 10px;">
                     <div style="font-family: var(--font-pixel); font-size: 0.62em; color: ${a.color}; text-transform: uppercase; margin-bottom: 4px;">${a.titulo}</div>
                     <div style="font-size: 1.15em; font-weight: 700; color: #f0f4ff; margin: 2px 0;">
-                        <span style="color:${getColor(a.nombre)}">${getAvatar(a.nombre)}</span> ${a.nombre} ${lvlBadge} ${warningBadge}
+                        <span style="color:${getColor(a.nombre)}">${getAvatar(a.nombre)}</span> ${escapeHtml(a.nombre)} ${lvlBadge} ${warningBadge}
                     </div>
                     <div style="font-size: 0.85em; color: var(--text-muted); line-height: 1.3;">${a.desc}</div>
                     <div class="xp-bar-container">
@@ -3773,12 +4655,8 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => { naviga
 
 document.getElementById('btnVolverMenu').addEventListener('click', () => { 
     window.playRetroSound('blip');
-    if(typeof unsubGrupo !== 'undefined' && unsubGrupo) unsubGrupo();
-    if(typeof unsubGastos !== 'undefined' && unsubGastos) unsubGastos(); 
-    if(typeof unsubCompra !== 'undefined' && unsubCompra) unsubCompra(); 
-    if(typeof unsubLimpieza !== 'undefined' && unsubLimpieza) unsubLimpieza();
-    if(typeof unsubHistorial !== 'undefined' && unsubHistorial) unsubHistorial();
-    if(typeof unsubSolicitudes !== 'undefined' && unsubSolicitudes) unsubSolicitudes();
+    desuscribirListenersPiso();
+    resetearEstadoPisoEnMemoria();
     localStorage.removeItem('ultimoPisoActivo'); 
     window.location.reload(); 
 });

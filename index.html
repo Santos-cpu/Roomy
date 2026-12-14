@@ -893,6 +893,388 @@
             color: var(--text-muted);
             border-right: 2px solid var(--border-color);
         }
+
+        /* ==========================================================================
+           TEMA ALTERNATIVO: ESTILO APPLE (LIQUID GLASS)
+           Activable desde el Menú de Pausa sin alterar el Estilo Retro original
+           ========================================================================== */
+        body.tema-apple {
+            --bg-dark: #060913;
+            --bg-card: rgba(255, 255, 255, 0.08);
+            --bg-panel: rgba(255, 255, 255, 0.12);
+            --border-color: rgba(255, 255, 255, 0.18);
+            --border-highlight: #5ac8fa;
+            --text-main: #f5f7ff;
+            --text-muted: rgba(235, 240, 255, 0.65);
+            --arcade-blue: #0a84ff;
+            --arcade-green: #30d158;
+            --arcade-lime: #30d158;
+            --arcade-yellow: #ffd60a;
+            --arcade-orange: #ff9f0a;
+            --arcade-red: #ff453a;
+            --font-pixel: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+            --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+
+            background-color: #060913;
+            background-image:
+                radial-gradient(circle at 15% 12%, rgba(10, 132, 255, 0.34) 0%, transparent 42%),
+                radial-gradient(circle at 86% 18%, rgba(90, 200, 250, 0.24) 0%, transparent 40%),
+                radial-gradient(circle at 75% 82%, rgba(191, 90, 242, 0.26) 0%, transparent 46%),
+                radial-gradient(circle at 18% 88%, rgba(48, 209, 88, 0.18) 0%, transparent 42%);
+            background-size: 100% 100%;
+            background-attachment: fixed;
+            -webkit-font-smoothing: antialiased;
+            letter-spacing: -0.01em;
+        }
+
+        body.tema-apple .card,
+        body.tema-apple .info-block {
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 22px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+
+        body.tema-apple .hud-header {
+            position: relative;
+            z-index: 50;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 20px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+        }
+
+        body.tema-apple .hud-stage-label {
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        body.tema-apple h2,
+        body.tema-apple h3,
+        body.tema-apple h4,
+        body.tema-apple h5 {
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+
+        body.tema-apple h4 {
+            font-size: 0.85em;
+            letter-spacing: 0.04em;
+            color: rgba(255, 255, 255, 0.88);
+        }
+
+        body.tema-apple input,
+        body.tema-apple select,
+        body.tema-apple textarea {
+            background: rgba(0, 0, 0, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 14px;
+            font-weight: 500;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+        }
+
+        body.tema-apple input:focus,
+        body.tema-apple select:focus,
+        body.tema-apple textarea:focus {
+            border-color: rgba(10, 132, 255, 0.85);
+            box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.28);
+        }
+
+        body.tema-apple button {
+            background: linear-gradient(180deg, rgba(10, 132, 255, 0.92), rgba(0, 102, 230, 0.92));
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            border-radius: 14px;
+            font-size: 13px;
+            font-weight: 600;
+            text-transform: none;
+            letter-spacing: -0.01em;
+            box-shadow: 0 6px 18px rgba(10, 132, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+            transition: transform 0.14s ease, filter 0.14s ease, background 0.14s ease;
+        }
+
+        body.tema-apple button:active:not(:disabled) {
+            transform: scale(0.97);
+            filter: brightness(0.92);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+        }
+
+        body.tema-apple .btn-secundario {
+            background: rgba(255, 255, 255, 0.12);
+            color: var(--text-main);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+
+        body.tema-apple .btn-outline {
+            background: rgba(90, 200, 250, 0.14);
+            color: #7ad7ff;
+            border: 1px solid rgba(90, 200, 250, 0.42);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+        }
+
+        body.tema-apple .btn-rojo-arcade {
+            background: linear-gradient(180deg, rgba(255, 69, 58, 0.92), rgba(215, 42, 34, 0.92));
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            box-shadow: 0 6px 16px rgba(255, 69, 58, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+        }
+
+        body.tema-apple .btn-piso {
+            background: linear-gradient(145deg, rgba(48, 209, 88, 0.85), rgba(36, 175, 76, 0.85));
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.32);
+            border-radius: 16px;
+            box-shadow: 0 8px 20px rgba(48, 209, 88, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+        }
+
+        body.tema-apple .btn-piso small {
+            color: rgba(255, 255, 255, 0.85) !important;
+        }
+
+        body.tema-apple .btn-name {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            border-width: 1px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+
+        body.tema-apple .btn-header {
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 12px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+        }
+
+        body.tema-apple .btn-bizum {
+            background: rgba(255, 214, 10, 0.9);
+            color: #000000;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 999px;
+            padding: 7px 12px;
+            font-size: 11px;
+            font-weight: 700;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+        }
+
+        body.tema-apple .btn-plantilla {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 12px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+        }
+
+        body.tema-apple .tabs,
+        body.tema-apple .subtabs-campana {
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(26px) saturate(185%);
+            -webkit-backdrop-filter: blur(26px) saturate(185%);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 18px;
+            padding: 5px;
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+
+        body.tema-apple .tab,
+        body.tema-apple .subtab-btn {
+            font-size: 11px;
+            font-weight: 600;
+            border-radius: 13px;
+            color: rgba(255, 255, 255, 0.62);
+        }
+
+        body.tema-apple .tab.active,
+        body.tema-apple .subtab-btn.active {
+            background: rgba(255, 255, 255, 0.2);
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+        }
+
+        body.tema-apple .notif-dot {
+            border-radius: 50%;
+            border-width: 1.5px;
+        }
+
+        body.tema-apple #menuPerfil {
+            background: rgba(14, 17, 28, 0.94) !important;
+            backdrop-filter: blur(36px) saturate(180%);
+            -webkit-backdrop-filter: blur(36px) saturate(180%);
+            border: 1px solid rgba(255, 255, 255, 0.26) !important;
+            border-radius: 18px !important;
+            box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+        }
+
+        body.tema-apple #menuPerfil > div:first-child {
+            background: rgba(255, 255, 255, 0.06) !important;
+            font-size: 10px !important;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            color: rgba(255, 255, 255, 0.65) !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+        }
+
+        body.tema-apple .menu-item {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            font-weight: 500;
+        }
+
+        body.tema-apple .balance-item,
+        body.tema-apple .deuda-item,
+        body.tema-apple .manual-split-row,
+        body.tema-apple .tag-nombre,
+        body.tema-apple .cal-visual-box,
+        body.tema-apple #formZona,
+        body.tema-apple #vacacionesResumenPreview {
+            background: rgba(255, 255, 255, 0.06) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 14px !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        }
+
+        body.tema-apple .deuda-item {
+            border-left: 3px solid var(--arcade-yellow) !important;
+        }
+
+        body.tema-apple .gasto-cat-icon {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            border-width: 1px;
+        }
+
+        body.tema-apple .gasto-importe {
+            font-size: 0.98em;
+            font-weight: 700;
+        }
+
+        body.tema-apple .item-lista {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        }
+
+        body.tema-apple .mi-turno {
+            background: rgba(48, 209, 88, 0.12);
+            border: 1px solid rgba(48, 209, 88, 0.45);
+            border-radius: 16px;
+        }
+
+        body.tema-apple .cal-week-row {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 14px;
+        }
+
+        body.tema-apple .cal-week-row.cal-week-actual {
+            border-color: rgba(48, 209, 88, 0.65);
+            background: rgba(48, 209, 88, 0.12);
+        }
+
+        body.tema-apple .cal-task-pill {
+            background: rgba(0, 0, 0, 0.25);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-top-width: 3px;
+            border-radius: 10px;
+        }
+
+        body.tema-apple #contenedorSemanasMes > div,
+        body.tema-apple #contenidoRanking > div,
+        body.tema-apple #listaFaltasPolicial > div {
+            background: rgba(255, 255, 255, 0.07) !important;
+            border-radius: 16px !important;
+            border-width: 1px !important;
+            border-left-width: 4px !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+        }
+
+        body.tema-apple #seccionFaltasPolicial {
+            background: rgba(255, 69, 58, 0.08) !important;
+            border: 1px solid rgba(255, 214, 10, 0.35) !important;
+            border-radius: 18px !important;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
+        }
+
+        body.tema-apple .xp-bar-container {
+            background: rgba(255, 255, 255, 0.12);
+            border: none;
+            border-radius: 999px;
+            height: 6px;
+        }
+
+        body.tema-apple .xp-bar-fill {
+            background: linear-gradient(90deg, #0a84ff, #5ac8fa);
+            border-radius: 999px;
+        }
+
+        body.tema-apple #vistaInquilinos,
+        body.tema-apple #vistaMaster,
+        body.tema-apple #vistaTablon,
+        body.tema-apple #vistaHistorial,
+        body.tema-apple #vistaGraficos {
+            background:
+                radial-gradient(circle at 15% 12%, rgba(10, 132, 255, 0.3) 0%, transparent 42%),
+                radial-gradient(circle at 85% 82%, rgba(191, 90, 242, 0.24) 0%, transparent 46%),
+                #060913 !important;
+        }
+
+        body.tema-apple #iosModalOverlay,
+        body.tema-apple #modalIntercambioOverlay,
+        body.tema-apple #modalVacacionesOverlay {
+            background: rgba(0, 0, 0, 0.55) !important;
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+
+        body.tema-apple #iosModalBox {
+            background: rgba(28, 32, 48, 0.76);
+            backdrop-filter: blur(34px) saturate(200%);
+            -webkit-backdrop-filter: blur(34px) saturate(200%);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 24px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+
+        body.tema-apple #iosModalTitle {
+            font-size: 1.05em;
+            color: #ffffff;
+        }
+
+        body.tema-apple #iosModalButtons {
+            border-top: 1px solid rgba(255, 255, 255, 0.14);
+        }
+
+        body.tema-apple .ios-btn {
+            background: transparent;
+            font-size: 0.95em;
+            font-weight: 600;
+            color: #0a84ff;
+            border-radius: 0;
+            box-shadow: none;
+        }
+
+        body.tema-apple #iosModalBtnCancel {
+            color: rgba(255, 255, 255, 0.65);
+            border-right: 1px solid rgba(255, 255, 255, 0.14);
+        }
+
+        body.tema-apple #btnToggleVisibilidadGastos {
+            border-radius: 999px;
+            font-size: 10px;
+            padding: 0 10px;
+        }
+
+        body.tema-apple #filtroMesGastos {
+            border-radius: 999px;
+            font-size: 0.8em;
+        }
+
+        body.tema-apple hr {
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+        }
     </style>
 </head>
 <body>
@@ -965,6 +1347,12 @@
                         </div>
                         <div id="btnToggleSonido" class="menu-item">
                             <span id="iconoToggleSonido">🔊</span> <span id="textoToggleSonido">FX / Vibración: ON</span>
+                        </div>
+                        <div id="btnToggleTema" class="menu-item">
+                            <span id="iconoToggleTema">🕹️</span> <span id="textoToggleTema">Tema: Estilo Retro</span>
+                        </div>
+                        <div id="btnAbrirIntercambio" class="menu-item" style="color: var(--border-highlight);">
+                            <span>🔄</span> <span>Intercambiar tareas</span>
                         </div>
                         <!-- Botón exclusivo para Diego / Creador -->
                         <div id="btnAbrirMaster" class="menu-item hidden" style="color: var(--arcade-yellow); background: rgba(255, 190, 11, 0.08);">
@@ -1100,8 +1488,7 @@
             <!-- VISTA: LIMPIEZA -->
             <div id="vistaLimpieza" class="card hidden">
                 <button type="button" id="btnMostrarFormZona">+ NUEVA ZONA</button>
-                <!-- BOTÓN PARA INTERCAMBIAR TAREAS CON EL MISMO COLOR QUE NUEVA ZONA -->
-                <button type="button" id="btnAbrirIntercambio">🔄 INTERCAMBIAR TAREAS</button>
+                <button type="button" id="btnAbrirVacaciones" class="btn-outline">🏖️ MODO VACACIONES</button>
                 
                 <div id="formZona" class="hidden" style="background: #090a10; padding: 14px; border-radius: 4px; margin-bottom: 18px; border: 2px solid var(--border-highlight);">
                     <h4 id="tituloFormZona">NUEVA ZONA</h4>
@@ -1200,8 +1587,47 @@
                 <!-- BOTONES DE NAVEGACIÓN DEL ASISTENTE -->
                 <div style="display: flex; gap: 8px; margin-top: 12px;">
                     <button type="button" id="btnSwapAtras" class="btn-secundario hidden" style="margin-bottom: 0; flex: 1;">⬅ ATRÁS</button>
-                    <button type="button" id="btnSwapConfirmarPaso" class=" hidden" style="margin-bottom: 0; flex: 2; background: var(--arcade-green); color: #000;">CONFIRMAR SELECCIÓN</button>
+                    <button type="button" id="btnSwapConfirmarPaso" class="hidden" style="margin-bottom: 0; flex: 2; background: var(--arcade-green); color: #000;">CONFIRMAR SELECCIÓN</button>
                 </div>
+            </div>
+        </div>
+
+        <!-- PESTAÑA FLOTANTE: MODO VACACIONES (REUBICAR TODAS LAS TAREAS DE UN RANGO DE FECHAS) -->
+        <div id="modalVacacionesOverlay" class="hidden" style="background: rgba(0, 0, 0, 0.85); position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 150; padding: 14px; box-sizing: border-box; overflow-y: auto; display: flex; align-items: center; justify-content: center;">
+            <div class="card" style="width: 100%; max-width: 400px; max-height: 90vh; overflow-y: auto; margin: 0; border: 3px solid #fff; box-shadow: 6px 6px 0 #000;">
+                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--border-color); padding-bottom: 10px; margin-bottom: 12px;">
+                    <div>
+                        <span style="font-family: var(--font-pixel); font-size: 0.6em; color: var(--border-highlight);">AUSENCIA PROGRAMADA</span>
+                        <h3 style="margin: 4px 0 0 0; font-size: 0.85em; color: var(--arcade-yellow);">🏖️ MODO VACACIONES</h3>
+                    </div>
+                    <button type="button" id="btnCerrarVacaciones" class="btn-secundario" style="width: auto; padding: 6px 10px; margin: 0; font-size: 9px;">✕</button>
+                </div>
+
+                <!-- BANNER DE VACACIONES ACTIVAS CON BOTÓN DE DESHACER -->
+                <div id="vacacionesActivasBox" class="hidden" style="background: rgba(255, 190, 11, 0.1); border: 2px solid var(--arcade-yellow); border-radius: 4px; padding: 10px; margin-bottom: 14px;">
+                    <div style="font-family: var(--font-pixel); font-size: 0.58em; color: var(--arcade-yellow); margin-bottom: 6px;">🏖️ VACACIONES ACTIVAS</div>
+                    <div id="vacacionesActivasDetalle" style="font-size: 0.84em; line-height: 1.4; margin-bottom: 10px;"></div>
+                    <button type="button" id="btnDeshacerVacaciones" class="btn-rojo-arcade" style="margin-bottom: 0; padding: 9px; font-size: 9px;">↩️ DESHACER MIS VACACIONES</button>
+                </div>
+
+                <p style="font-size: 0.86em; color: var(--text-muted); margin-top: 0; margin-bottom: 12px; line-height: 1.35;">
+                    Elige los días en los que estarás fuera. Intercambiaremos automáticamente todas tus tareas de esas semanas por los primeros turnos disponibles al volver.
+                </p>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                    <div>
+                        <label style="color: var(--text-muted); font-size: 0.8em; display: block; margin-bottom: 4px;">Desde:</label>
+                        <input type="date" id="vacacionesDesde" style="padding: 10px; margin-bottom: 10px;">
+                    </div>
+                    <div>
+                        <label style="color: var(--text-muted); font-size: 0.8em; display: block; margin-bottom: 4px;">Hasta:</label>
+                        <input type="date" id="vacacionesHasta" style="padding: 10px; margin-bottom: 10px;">
+                    </div>
+                </div>
+
+                <div id="vacacionesResumenPreview" style="background: #090a10; border: 2px solid var(--border-color); border-radius: 4px; padding: 10px; margin-bottom: 12px; font-size: 0.84em; line-height: 1.4;"></div>
+
+                <button type="button" id="btnConfirmarVacaciones" style="margin-bottom: 0; background: var(--arcade-green); color: #000;" disabled>APLICAR VACACIONES</button>
             </div>
         </div>
 
@@ -1258,7 +1684,8 @@
                     <label style="color: var(--text-muted); font-size: 0.8em; display: block; margin-bottom: 4px;">Le toca a:</label>
                     <select id="masterSelectResponsable" style="padding: 10px;"></select>
 
-                    <button type="button" id="btnMasterGuardarTurno" style="margin-bottom: 0; background: var(--arcade-yellow); color: #000;">APLICAR CAMBIO DE TURNO</button>
+                    <button type="button" id="btnMasterGuardarTurno" style="margin-bottom: 10px; background: var(--arcade-yellow); color: #000;">APLICAR CAMBIO DE TURNO</button>
+                    <button type="button" id="btnMasterLimpiarPermutas" class="btn-secundario" style="margin-bottom: 0; font-size: 9px;">↩️ RESTAURAR PERMUTAS / VACACIONES ACTUALES</button>
                 </div>
 
                 <div class="card">
