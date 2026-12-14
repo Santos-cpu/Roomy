@@ -22,8 +22,8 @@ enableIndexedDbPersistence(db).catch((err) => {
     }
 });
 
-// PIN POR DEFECTO PARA ENTRAR AL PANEL MAESTRO (puede sobreescribirse en Firestore en grupos/{id}.master_pin)
-const MASTER_PIN_DEFAULT = "2026";
+// CONTRASEÑA POR DEFECTO PARA ENTRAR AL PANEL MAESTRO (puede sobreescribirse en Firestore en grupos/{id}.master_pin)
+const MASTER_PIN_DEFAULT = "Mmmm";
 // IDENTIFICADOR DE VERSIÓN PARA EL POPUP DE NOVEDADES
 const PATCH_VERSION = "v2.0_retro";
 
@@ -420,7 +420,9 @@ window.mostrarModal = function({ titulo, mensaje, tipo = 'alert', valorInput = '
         btnCancel.classList.add('hidden');
         btnConfirm.classList.remove('hidden');
         inputEl.value = valorInput;
-        inputEl.type = (titulo.toLowerCase().includes('precio') || titulo.toLowerCase().includes('importe') || titulo.toLowerCase().includes('pin')) ? 'number' : 'text';
+        inputEl.type = titulo.toLowerCase().includes('acceso maestro')
+            ? 'password'
+            : ((titulo.toLowerCase().includes('precio') || titulo.toLowerCase().includes('importe') || titulo.toLowerCase().includes('pin')) ? 'number' : 'text');
         
         if (tipo === 'confirm' || tipo === 'prompt') btnCancel.classList.remove('hidden');
         if (tipo === 'prompt') inputEl.classList.remove('hidden');
@@ -4802,9 +4804,6 @@ window.registrarWifiPisoActual = async function() {
         ultimaComprobacionIpMs = Date.now();
         window.playRetroSound('powerup');
         window.mostrarToast(yaEstaba ? "Este Wi-Fi ya estaba registrado ✅" : `Wi-Fi registrado (${nuevasIps.length} IP${nuevasIps.length > 1 ? 's' : ''}) ✅`, "📡");
-        if (!yaEstaba) {
-            registrarActividad(`📡 **${nombreUsuario}** registró un Wi-Fi del piso para presencia automática.`, "📡");
-        }
     } catch (e) {
         await window.mostrarAlerta("Error", "No se pudo guardar el Wi-Fi del piso.");
     }
