@@ -173,7 +173,7 @@ function aplicarTemaVisual(tema = temaActual) {
     document.body.classList.toggle('tema-apple', esApple);
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', esApple ? '#060913' : '#0b0c14');
+    if (metaTheme) metaTheme.setAttribute('content', esApple ? '#0c0e14' : '#0b0c14');
 
     const icono = document.getElementById('iconoToggleTema');
     const texto = document.getElementById('textoToggleTema');

@@ -670,10 +670,14 @@
 
         .mi-turno {
             background-color: rgba(46, 196, 182, 0.12);
-            padding: 10px;
+            padding: 12px 10px;
             border-radius: 4px;
             border: 2px solid var(--arcade-green);
             margin-bottom: 8px;
+        }
+
+        .item-lista.mi-turno:last-child {
+            border-bottom: 2px solid var(--arcade-green);
         }
 
         .tag-nombre {
@@ -915,12 +919,11 @@
             --font-pixel: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
             --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
 
-            background-color: #060913;
+            background-color: #090a0f;
             background-image:
-                radial-gradient(circle at 15% 12%, rgba(10, 132, 255, 0.34) 0%, transparent 42%),
-                radial-gradient(circle at 86% 18%, rgba(90, 200, 250, 0.24) 0%, transparent 40%),
-                radial-gradient(circle at 75% 82%, rgba(191, 90, 242, 0.26) 0%, transparent 46%),
-                radial-gradient(circle at 18% 88%, rgba(48, 209, 88, 0.18) 0%, transparent 42%);
+                radial-gradient(ellipse at 50% -10%, rgba(160, 175, 205, 0.12) 0%, transparent 55%),
+                radial-gradient(circle at 85% 90%, rgba(120, 130, 160, 0.07) 0%, transparent 50%),
+                linear-gradient(180deg, #0c0e14 0%, #08090d 100%);
             background-size: 100% 100%;
             background-attachment: fixed;
             -webkit-font-smoothing: antialiased;
@@ -1157,7 +1160,8 @@
             border-bottom: 1px solid rgba(255, 255, 255, 0.09);
         }
 
-        body.tema-apple .mi-turno {
+        body.tema-apple .mi-turno,
+        body.tema-apple .item-lista.mi-turno:last-child {
             background: rgba(48, 209, 88, 0.12);
             border: 1px solid rgba(48, 209, 88, 0.45);
             border-radius: 16px;
@@ -1216,9 +1220,8 @@
         body.tema-apple #vistaHistorial,
         body.tema-apple #vistaGraficos {
             background:
-                radial-gradient(circle at 15% 12%, rgba(10, 132, 255, 0.3) 0%, transparent 42%),
-                radial-gradient(circle at 85% 82%, rgba(191, 90, 242, 0.24) 0%, transparent 46%),
-                #060913 !important;
+                radial-gradient(ellipse at 50% -10%, rgba(160, 175, 205, 0.1) 0%, transparent 55%),
+                linear-gradient(180deg, #0c0e14 0%, #08090d 100%) !important;
         }
 
         body.tema-apple #iosModalOverlay,
