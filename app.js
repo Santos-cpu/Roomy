@@ -1532,7 +1532,6 @@ window.anularTareaSemanaActual = async function(idZona, nombreZona, responsable)
         };
         await updateDoc(doc(db, "grupos", idPisoActual, "zonas_limpieza", idZona), updateObj);
         window.playRetroSound('hit');
-        registrarActividad(`👑 **${nombreUsuario}** anuló la validación de "${nombreZona}" (${responsable}).`, "🚨");
         renderPanelMaestro();
     } catch (e) {
         await window.mostrarAlerta("Error", "No se pudo anular la tarea.");
@@ -1794,7 +1793,6 @@ document.getElementById('btnMasterLimpiarPermutas').addEventListener('click', as
         }
         await ejecutarBatchSeguro(operaciones);
         window.playRetroSound('powerup');
-        await registrarActividad(`👑 **${nombreUsuario}** restauró los intercambios/vacaciones pendientes al calendario normal.`, "↩️");
         await window.mostrarAlerta("Calendario restaurado", "Se han restaurado tus tareas y el calendario normal desde esta semana en adelante.");
         renderPanelMaestro();
     } catch (e) {
@@ -1806,10 +1804,135 @@ document.getElementById('btnMasterLimpiarPermutas').addEventListener('click', as
     }
 });
 
+function renderSemanasVaciasMaster() {
+    const sel = document.getElementById('masterSelectSemanaVacia');
+    const lista = document.getElementById('listaSemanasVaciasMaster');
+    if (!sel || !lista) return;
+
+    const tsHoy = obtenerLunes(new Date());
+    const claveHoy = formatearClaveSemana(tsHoy);
+    const seleccionPrevia = sel.value;
+
+    let opts = '';
+    for (let i = 0; i < 20; i++) {
+        const tsSem = sumarDiasCalendario(tsHoy, i * 7);
+        const claveSem = formatearClaveSemana(tsSem);
+        const etiqueta = i === 0 ? `Esta semana (${formatearRangoSemana(tsSem)})` : `Del ${formatearRangoSemana(tsSem)}`;
+        opts += `<option value="${claveSem}">${etiqueta}</option>`;
+    }
+    sel.innerHTML = opts;
+    if (seleccionPrevia && sel.querySelector(`option[value="${seleccionPrevia}"]`)) {
+        sel.value = seleccionPrevia;
+    }
+
+    const manuales = obtenerSemanasSinNadieManuales().filter(c => c >= claveHoy);
+    const todas = new Map();
+    manuales.forEach(c => todas.set(c, 'manual'));
+
+    // También mostramos semanas futuras vacías automáticamente porque todos marcaron vacaciones
+    for (let i = 0; i < 26; i++) {
+        const claveSem = formatearClaveSemana(sumarDiasCalendario(tsHoy, i * 7));
+        if (!todas.has(claveSem)) {
+            const info = esSemanaSinNadie(claveSem);
+            if (info.vacia) todas.set(claveSem, info.motivo);
+        }
+    }
+
+    const clavesOrdenadas = Array.from(todas.keys()).sort();
+    if (clavesOrdenadas.length === 0) {
+        lista.innerHTML = '<p style="color: var(--text-muted); text-align: center; font-size: 0.82em; margin: 0;">No hay ninguna semana marcada sin nadie en el piso.</p>';
+        return;
+    }
+
+    let html = '';
+    clavesOrdenadas.forEach(claveSem => {
+        const tsSem = obtenerTsDesdeClaveSemana(claveSem);
+        const motivo = todas.get(claveSem);
+        const esManual = motivo === 'manual';
+        const sub = esManual ? 'Marcada manualmente' : 'Automática (todos de vacaciones)';
+        const btnQuitar = esManual
+            ? `<button type="button" class="btn-secundario" style="width:auto; margin:0; padding:6px 10px; font-size:9px; color:var(--arcade-red); border-color:var(--arcade-red);" onclick="desmarcarSemanaVaciaMaster('${claveSem}')">✕ QUITAR</button>`
+            : `<span style="font-size:0.75em; color:var(--arcade-green); font-weight:700;">AUTO</span>`;
+        html += `
+            <div class="manual-split-row">
+                <div>
+                    <div style="font-weight:700; font-size:0.92em; color:var(--border-highlight);">🏖️ ${formatearRangoSemana(tsSem)}</div>
+                    <small style="color:var(--text-muted); font-size:0.75em;">${sub}</small>
+                </div>
+                ${btnQuitar}
+            </div>`;
+    });
+    lista.innerHTML = html;
+}
+
+document.getElementById('btnMasterMarcarSemanaVacia')?.addEventListener('click', async () => {
+    const sel = document.getElementById('masterSelectSemanaVacia');
+    if (!sel || !sel.value) return;
+    const claveSem = sel.value;
+    const actuales = obtenerSemanasSinNadieManuales();
+    if (actuales.includes(claveSem)) {
+        window.mostrarToast('Esa semana ya está marcada como vacía', 'ℹ️');
+        return;
+    }
+
+    const btn = document.getElementById('btnMasterMarcarSemanaVacia');
+    btn.disabled = true;
+    try {
+        const nuevas = [...actuales, claveSem].sort();
+        const tsSem = obtenerTsDesdeClaveSemana(claveSem);
+        const operaciones = [{
+            type: 'update',
+            ref: doc(db, "grupos", idPisoActual),
+            data: { semanas_sin_nadie: nuevas }
+        }];
+
+        // Si había asignaciones congeladas o permutas sin confirmar en esa semana, las limpiamos para dejarla en blanco
+        zonasLimpiezaCache.forEach(z => {
+            if (obtenerConfirmacionSemana(z, tsSem)) return;
+            const borrados = {
+                ...construirBorradoClavesSemana('asignaciones_semana', tsSem),
+                ...construirBorradoClavesSemana('permutas_semana', tsSem)
+            };
+            if (Object.keys(borrados).length > 0) {
+                operaciones.push({
+                    type: 'update',
+                    ref: doc(db, "grupos", idPisoActual, "zonas_limpieza", z.id),
+                    data: borrados
+                });
+            }
+        });
+
+        await ejecutarBatchSeguro(operaciones);
+        window.playRetroSound('blip');
+        window.mostrarToast('Semana marcada sin limpieza', '🏖️');
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudo marcar la semana como vacía.");
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+window.desmarcarSemanaVaciaMaster = async function(claveSem) {
+    try {
+        const nuevas = obtenerSemanasSinNadieManuales().filter(c => c !== claveSem);
+        await updateDoc(doc(db, "grupos", idPisoActual), {
+            semanas_sin_nadie: nuevas.length > 0 ? nuevas : deleteField()
+        });
+        window.playRetroSound('blip');
+        window.mostrarToast('Semana reactivada con limpieza normal', '✅');
+    } catch (e) {
+        console.error(e);
+        await window.mostrarAlerta("Error", "No se pudo reactivar la semana.");
+    }
+};
+
 function renderPanelMaestro() {
     const contFaltas = document.getElementById('listaControlFaltasMaster');
     const contTareas = document.getElementById('listaAuditoriaTareasMaster');
     if (!contFaltas || !contTareas) return;
+
+    renderSemanasVaciasMaster();
 
     let htmlFaltas = '';
     participantesGrupo.forEach(p => {
@@ -3000,6 +3123,72 @@ function construirBorradoClavesSemana(campo, tsLunes) {
     };
 }
 
+// --- SEMANAS SIN NADIE EN EL PISO (MANUALES EN PANEL MAESTRO O AUTOMÁTICAS POR VACACIONES) ---
+function obtenerSemanasSinNadieManuales() {
+    const raw = datosGrupoCache.semanas_sin_nadie;
+    if (!Array.isArray(raw)) return [];
+    const unicas = new Set();
+    raw.forEach(k => {
+        const ts = obtenerTsDesdeClaveSemana(k);
+        if (isFinite(ts)) unicas.add(formatearClaveSemana(ts));
+    });
+    return Array.from(unicas).sort();
+}
+
+function obtenerUsuariosDeVacacionesEnSemana(claveSem) {
+    const ausentes = new Set();
+    const mapa = datosGrupoCache.vacaciones_activas || {};
+    const tsSem = obtenerTsDesdeClaveSemana(claveSem);
+    if (!isFinite(tsSem)) return ausentes;
+
+    Object.entries(mapa).forEach(([usuario, vac]) => {
+        if (!vac || typeof vac !== 'object') return;
+        if (Array.isArray(vac.semanas) && vac.semanas.includes(claveSem)) {
+            ausentes.add(usuario);
+            return;
+        }
+        // Compatibilidad con vacaciones guardadas antes de añadir el array "semanas"
+        if (vac.desde && vac.hasta) {
+            const dDesde = parsearInputFechaLocal(vac.desde);
+            const dHasta = parsearInputFechaLocal(vac.hasta);
+            if (dDesde && dHasta) {
+                const tsIni = obtenerLunes(dDesde);
+                const tsFin = obtenerLunes(dHasta);
+                if (tsSem >= tsIni && tsSem <= tsFin) {
+                    ausentes.add(usuario);
+                }
+            }
+        }
+    });
+    return ausentes;
+}
+
+function esSemanaSinNadie(tsOLunesOClave) {
+    const claveSem = typeof tsOLunesOClave === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tsOLunesOClave)
+        ? tsOLunesOClave
+        : formatearClaveSemana(tsOLunesOClave);
+    if (!claveSem || claveSem < CLAVE_CORTE_NUEVA_ROTACION) {
+        return { vacia: false, motivo: null };
+    }
+    if (obtenerSemanasSinNadieManuales().includes(claveSem)) {
+        return { vacia: true, motivo: 'manual' };
+    }
+    if (participantesGrupo.length > 0) {
+        const ausentes = obtenerUsuariosDeVacacionesEnSemana(claveSem);
+        if (participantesGrupo.every(p => ausentes.has(p))) {
+            return { vacia: true, motivo: 'vacaciones' };
+        }
+    }
+    return { vacia: false, motivo: null };
+}
+
+function estaZonaSinResponsablesEnSemana(zona, claveSem) {
+    const resp = zona && Array.isArray(zona.responsables) ? zona.responsables : [];
+    if (resp.length === 0) return false;
+    const ausentes = obtenerUsuariosDeVacacionesEnSemana(claveSem);
+    return resp.every(p => ausentes.has(p));
+}
+
 // Busca el próximo turno disponible de otro compañero para una zona a partir de tsDesdeLunes
 function buscarSiguienteTurnoSustituto(idZona, tsDesdeLunes, slotsUsados = null, maxSemanas = 30) {
     const zonaObj = zonasLimpiezaCache.find(z => z.id === idZona);
@@ -3009,9 +3198,10 @@ function buscarSiguienteTurnoSustituto(idZona, tsDesdeLunes, slotsUsados = null,
     for (let i = 0; i < maxSemanas; i++) {
         const claveBusq = formatearClaveSemana(tBusq);
         const slotKey = `${idZona}|${claveBusq}`;
-        if (!slotsUsados || !slotsUsados.has(slotKey)) {
+        if (!esSemanaSinNadie(claveBusq).vacia && (!slotsUsados || !slotsUsados.has(slotKey))) {
+            const ausentesBusq = obtenerUsuariosDeVacacionesEnSemana(claveBusq);
             const asigFut = calcularAsignacionesParaSemana(new Date(tBusq)).find(x => x.idZona === idZona);
-            if (asigFut && asigFut.leTocaA && asigFut.leTocaA !== nombreUsuario && !obtenerConfirmacionSemana(zonaObj, tBusq)) {
+            if (asigFut && asigFut.leTocaA && asigFut.leTocaA !== nombreUsuario && !ausentesBusq.has(asigFut.leTocaA) && !obtenerConfirmacionSemana(zonaObj, tBusq)) {
                 if (slotsUsados) slotsUsados.add(slotKey);
                 return { tsDestino: tBusq, claveDestino: claveBusq, sustituto: asigFut.leTocaA };
             }
@@ -3165,6 +3355,8 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
     const firmaActual = JSON.stringify({
         hoy: claveHoy,
         p: participantesGrupo,
+        sn: obtenerSemanasSinNadieManuales(),
+        va: datosGrupoCache.vacaciones_activas || {},
         z: zonasLimpiezaCache.map(z => ({
             id: z.id,
             n: z.nombre_zona,
@@ -3235,11 +3427,19 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
         }
 
         // 2) SEMANAS DESDE LA FECHA DE CORTE EN ADELANTE (NUEVA ROTACIÓN):
+        // Si no hay nadie en el piso esa semana (manual o todos de vacaciones), pausamos la rotación sin asignar a nadie
+        if (esSemanaSinNadie(claveSem).vacia) {
+            t = sumarDiasCalendario(t, 7);
+            numSemanaGlobal++;
+            continue;
+        }
+
         const ocupadosEnComunes = new Set();
         const cargaTotalSemana = {};
         participantesGrupo.forEach(p => cargaTotalSemana[p] = 0);
 
         const estaActivaEnSemana = (zona) => {
+            if (estaZonaSinResponsablesEnSemana(zona, claveSem) && !obtenerConfirmacionSemana(zona, t)) return false;
             const freq = zona.frecuencia || 1;
             const tsBase = obtenerLunes(new Date(zona.fecha_base));
             const semDiff = Math.round((t - tsBase) / 604800000);
@@ -3378,6 +3578,9 @@ function construirCalendarioRotacionInteligente(tsHastaObjetivo) {
 function calcularAsignacionesParaSemana(fechaLunes, ignorarPermutasAisladas = false) {
     const tsLunes = obtenerLunes(fechaLunes);
     const claveSem = formatearClaveSemana(tsLunes);
+    if (esSemanaSinNadie(claveSem).vacia) {
+        return [];
+    }
     const claveHoy = formatearClaveSemana(new Date());
     const mapaSemanas = construirCalendarioRotacionInteligente(tsLunes);
     const asignadosBaseSemana = mapaSemanas[claveSem] || {};
@@ -3788,7 +3991,20 @@ function renderVistaSemanaActual() {
         }
     }
 
+    const infoVaciaActual = esSemanaSinNadie(tsActual);
     const asigs = calcularAsignacionesParaSemana(new Date(tsActual)); 
+    if (infoVaciaActual.vacia) {
+        const subMotivo = infoVaciaActual.motivo === 'vacaciones'
+            ? 'Todos los inquilinos están de vacaciones esta semana.'
+            : 'Semana marcada sin nadie en el piso.';
+        list.innerHTML = html + `
+            <div style="text-align:center; padding: 16px 12px; border: 1px dashed var(--border-highlight); border-radius: 8px; background: rgba(0, 229, 255, 0.05);">
+                <div style="font-size: 1.5em; margin-bottom: 4px;">🏖️</div>
+                <div style="font-weight: 700; color: var(--border-highlight); margin-bottom: 4px;">Piso vacío · Semana sin limpieza</div>
+                <div style="font-size: 0.82em; color: var(--text-muted);">${subMotivo}</div>
+            </div>`;
+        return;
+    }
     if(asigs.length === 0 && html === '') return list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">Semana libre. No toca limpiar nada.</p>';
     
     asigs.forEach(a => {
@@ -3909,6 +4125,8 @@ function construirHTMLCalendarioVisual(anio, mes, opciones = {}) {
                         <span class="cal-pill-user" style="color:${r.color};">${r.usuario}</span>
                     </div>`;
             });
+        } else if (esSemanaSinNadie(claveLunes).vacia) {
+            pillsHtml += `<div class="cal-task-pill" style="border-top-color:var(--border-highlight); background:rgba(0, 229, 255, 0.07);"><span class="cal-pill-zone" style="color:var(--border-highlight);">🏖️ Piso vacío · Sin limpieza</span></div>`;
         } else if (asigs.length === 0) {
             pillsHtml += `<div class="cal-task-pill" style="border-top-color:#394168;"><span class="cal-pill-zone" style="color:var(--text-muted);">Sin tareas</span></div>`;
         } else {
@@ -4057,38 +4275,54 @@ function calcularPlanVacaciones(strDesde, strHasta) {
 
     const cambios = [];
     const sinSustituto = [];
+    const semanasSeleccionadas = [];
     const slotsUsados = new Set();
 
     let t = tsInicio;
     while (t <= tsFin) {
-        const asigs = calcularAsignacionesParaSemana(new Date(t));
-        const misTareas = asigs.filter(a => a.leTocaA === nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, t));
+        const claveOrigen = formatearClaveSemana(t);
+        semanasSeleccionadas.push(claveOrigen);
 
-        misTareas.forEach(a => {
-            const claveOrigen = formatearClaveSemana(t);
-            // Buscamos el primer turno de otro compañero en esta misma zona a partir de la semana siguiente a volver de vacaciones
-            const siguiente = buscarSiguienteTurnoSustituto(a.idZona, sumarDiasCalendario(tsFin, 7), slotsUsados, 30);
+        // Comprobar si al añadir nuestras vacaciones se queda el piso entero vacío esa semana
+        const ausentesSem = obtenerUsuariosDeVacacionesEnSemana(claveOrigen);
+        ausentesSem.add(nombreUsuario);
+        const pisoQuedariaVacio = participantesGrupo.length > 0 && participantesGrupo.every(p => ausentesSem.has(p));
 
-            if (siguiente) {
-                cambios.push({
-                    idZona: a.idZona,
-                    nombreZona: a.nombre_zona,
-                    tsOrigen: t,
-                    claveOrigen,
-                    tsDestino: siguiente.tsDestino,
-                    claveDestino: siguiente.claveDestino,
-                    sustituto: siguiente.sustituto
-                });
-            } else {
-                sinSustituto.push({ nombreZona: a.nombre_zona, tsOrigen: t });
-            }
-        });
+        if (!pisoQuedariaVacio && !esSemanaSinNadie(claveOrigen).vacia) {
+            const asigs = calcularAsignacionesParaSemana(new Date(t));
+            const misTareas = asigs.filter(a => a.leTocaA === nombreUsuario && !obtenerConfirmacionSemana(a.zonaRef, t));
+
+            misTareas.forEach(a => {
+                // Si todos los responsables de esta zona concreta están de vacaciones, queda en blanco sin necesitar sustituto
+                const respZona = a.responsables || [];
+                if (respZona.length > 0 && respZona.every(p => ausentesSem.has(p))) return;
+
+                // Buscamos el primer turno de otro compañero en esta misma zona a partir de la semana siguiente a volver de vacaciones
+                const siguiente = buscarSiguienteTurnoSustituto(a.idZona, sumarDiasCalendario(tsFin, 7), slotsUsados, 30);
+
+                if (siguiente) {
+                    cambios.push({
+                        idZona: a.idZona,
+                        nombreZona: a.nombre_zona,
+                        tsOrigen: t,
+                        claveOrigen,
+                        tsDestino: siguiente.tsDestino,
+                        claveDestino: siguiente.claveDestino,
+                        sustituto: siguiente.sustituto
+                    });
+                } else {
+                    sinSustituto.push({ nombreZona: a.nombre_zona, tsOrigen: t });
+                }
+            });
+        }
 
         t = sumarDiasCalendario(t, 7);
     }
 
-    return { error: null, cambios, sinSustituto };
+    return { error: null, cambios, sinSustituto, semanas: semanasSeleccionadas };
 }
+
+let semanasVacacionesPendientes = [];
 
 function actualizarPreviewVacaciones() {
     const inpDesde = document.getElementById('vacacionesDesde');
@@ -4099,6 +4333,7 @@ function actualizarPreviewVacaciones() {
 
     const plan = calcularPlanVacaciones(inpDesde.value, inpHasta.value);
     cambiosVacacionesPendientes = plan.cambios || [];
+    semanasVacacionesPendientes = plan.semanas || [];
 
     if (plan.error) {
         preview.innerHTML = `<span style="color:var(--arcade-orange);">⚠️ ${escapeHtml(plan.error)}</span>`;
@@ -4106,13 +4341,26 @@ function actualizarPreviewVacaciones() {
         return;
     }
 
+    const semanasVaciasNuevas = semanasVacacionesPendientes.filter(claveSem => {
+        const aus = obtenerUsuariosDeVacacionesEnSemana(claveSem);
+        aus.add(nombreUsuario);
+        return participantesGrupo.length > 0 && participantesGrupo.every(p => aus.has(p));
+    });
+
     if (plan.cambios.length === 0 && plan.sinSustituto.length === 0) {
-        preview.innerHTML = `<span style="color:var(--arcade-green);">✅ No tienes ninguna tarea pendiente en esas semanas. ¡Disfruta!</span>`;
-        btnConf.disabled = true;
+        if (semanasVaciasNuevas.length > 0) {
+            preview.innerHTML = `<span style="color:var(--border-highlight);">🏖️ Como nadie estará en el piso esas semanas, quedarán <b>en blanco sin limpieza</b> automáticamente.</span>`;
+        } else {
+            preview.innerHTML = `<span style="color:var(--arcade-green);">✅ No tienes tareas pendientes en esas semanas, pero puedes guardar igualmente tus vacaciones para que la app sepa que no estás.</span>`;
+        }
+        btnConf.disabled = semanasVacacionesPendientes.length === 0;
         return;
     }
 
     let html = '';
+    if (semanasVaciasNuevas.length > 0) {
+        html += `<div style="color:var(--border-highlight); font-weight:700; margin-bottom:8px;">🏖️ ${semanasVaciasNuevas.length} semana${semanasVaciasNuevas.length > 1 ? 's' : ''} quedará${semanasVaciasNuevas.length > 1 ? 'n' : ''} en blanco (piso vacío).</div>`;
+    }
     if (plan.cambios.length > 0) {
         html += `<div style="color:var(--arcade-yellow); font-weight:700; margin-bottom:6px;">📋 Se reubicarán ${plan.cambios.length} tarea${plan.cambios.length > 1 ? 's' : ''}:</div>`;
         plan.cambios.forEach(c => {
@@ -4130,16 +4378,17 @@ function actualizarPreviewVacaciones() {
     }
 
     preview.innerHTML = html;
-    btnConf.disabled = plan.cambios.length === 0;
+    btnConf.disabled = semanasVacacionesPendientes.length === 0;
 }
 
 function obtenerVacacionesActivasUsuario() {
     const mapa = datosGrupoCache.vacaciones_activas || {};
     const vac = mapa[nombreUsuario];
-    if (!vac || !Array.isArray(vac.cambios) || vac.cambios.length === 0) return null;
+    if (!vac) return null;
     const claveHoy = formatearClaveSemana(new Date());
-    const tieneVigentes = vac.cambios.some(c => (c.claveOrigen >= claveHoy || c.claveDestino >= claveHoy));
-    return tieneVigentes ? vac : null;
+    const cambiosVigentes = Array.isArray(vac.cambios) && vac.cambios.some(c => (c.claveOrigen >= claveHoy || c.claveDestino >= claveHoy));
+    const semanasVigentes = Array.isArray(vac.semanas) && vac.semanas.some(s => s >= claveHoy);
+    return (cambiosVigentes || semanasVigentes) ? vac : null;
 }
 
 function actualizarEstadoBotonVacaciones() {
@@ -4147,7 +4396,8 @@ function actualizarEstadoBotonVacaciones() {
     if (!btn) return;
     const vac = obtenerVacacionesActivasUsuario();
     if (vac) {
-        btn.innerText = `🏖️ VACACIONES ACTIVAS (${vac.cambios.length})`;
+        const num = (vac.cambios && vac.cambios.length > 0) ? vac.cambios.length : (vac.semanas ? vac.semanas.length : 1);
+        btn.innerText = `🏖️ VACACIONES ACTIVAS (${num})`;
         btn.style.borderColor = 'var(--arcade-yellow)';
         btn.style.color = 'var(--arcade-yellow)';
     } else {
@@ -4169,8 +4419,11 @@ function renderBannerVacacionesActivasEnModal() {
         return;
     }
 
-    let html = `<div style="margin-bottom:6px; color:var(--text-main);">Tienes <b>${vac.cambios.length}</b> tarea${vac.cambios.length > 1 ? 's' : ''} reubicada${vac.cambios.length > 1 ? 's' : ''} (${escapeHtml(vac.desde || '')} a ${escapeHtml(vac.hasta || '')}):</div>`;
-    vac.cambios.forEach(c => {
+    const numCambios = Array.isArray(vac.cambios) ? vac.cambios.length : 0;
+    let html = numCambios > 0
+        ? `<div style="margin-bottom:6px; color:var(--text-main);">Tienes <b>${numCambios}</b> tarea${numCambios > 1 ? 's' : ''} reubicada${numCambios > 1 ? 's' : ''} (${escapeHtml(vac.desde || '')} a ${escapeHtml(vac.hasta || '')}):</div>`
+        : `<div style="margin-bottom:6px; color:var(--text-main);">Tienes vacaciones registradas del <b>${escapeHtml(vac.desde || '')}</b> al <b>${escapeHtml(vac.hasta || '')}</b>.</div>`;
+    (vac.cambios || []).forEach(c => {
         html += `<div style="color:var(--text-muted); font-size:0.92em;">• <b>${escapeHtml(c.nombreZona)}</b>: ${formatearRangoSemana(c.tsOrigen)} ⇄ ${formatearRangoSemana(c.tsDestino)} (<span style="color:${getColor(c.sustituto)};">${escapeHtml(c.sustituto)}</span>)</div>`;
     });
     det.innerHTML = html;
@@ -4209,10 +4462,12 @@ document.getElementById('btnDeshacerVacaciones').addEventListener('click', async
     const vac = obtenerVacacionesActivasUsuario();
     if (!vac) return;
 
-    const seguro = await window.mostrarConfirmacion(
-        "↩️ Deshacer Vacaciones",
-        `¿Seguro que quieres deshacer tus vacaciones y restaurar las ${vac.cambios.length} tarea${vac.cambios.length > 1 ? 's' : ''} a su estado original?`
-    );
+    const numCambios = Array.isArray(vac.cambios) ? vac.cambios.length : 0;
+    const textoConfirm = numCambios > 0
+        ? `¿Seguro que quieres deshacer tus vacaciones y restaurar las ${numCambios} tarea${numCambios > 1 ? 's' : ''} a su estado original?`
+        : `¿Seguro que quieres quitar tus vacaciones registradas?`;
+
+    const seguro = await window.mostrarConfirmacion("↩️ Deshacer Vacaciones", textoConfirm);
     if (!seguro) return;
 
     const btn = document.getElementById('btnDeshacerVacaciones');
@@ -4224,7 +4479,7 @@ document.getElementById('btnDeshacerVacaciones').addEventListener('click', async
         let revertidas = 0;
         let omitidasConfirmadas = 0;
 
-        vac.cambios.forEach(c => {
+        (vac.cambios || []).forEach(c => {
             const zObj = zonasLimpiezaCache.find(z => z.id === c.idZona);
             if (!zObj) return;
 
@@ -4277,7 +4532,7 @@ document.getElementById('btnDeshacerVacaciones').addEventListener('click', async
 });
 
 document.getElementById('btnConfirmarVacaciones').addEventListener('click', async () => {
-    if (!cambiosVacacionesPendientes || cambiosVacacionesPendientes.length === 0) return;
+    if (!semanasVacacionesPendientes || semanasVacacionesPendientes.length === 0) return;
 
     const btn = document.getElementById('btnConfirmarVacaciones');
     btn.disabled = true;
@@ -4288,7 +4543,7 @@ document.getElementById('btnConfirmarVacaciones').addEventListener('click', asyn
         const clavesAfectadas = new Set();
         const cambiosGuardados = [];
 
-        cambiosVacacionesPendientes.forEach(c => {
+        (cambiosVacacionesPendientes || []).forEach(c => {
             const zObj = zonasLimpiezaCache.find(z => z.id === c.idZona);
             const prevOrigen = zObj ? (obtenerPermutaAisladaSemana(zObj, c.tsOrigen) || null) : null;
             const prevDestino = zObj ? (obtenerPermutaAisladaSemana(zObj, c.tsDestino) || null) : null;
@@ -4312,9 +4567,13 @@ document.getElementById('btnConfirmarVacaciones').addEventListener('click', asyn
             data: updatesPorZona[idZona]
         }));
 
-        // Guardamos el registro de vacaciones activas para poder deshacerlas con 1 clic
+        // Guardamos el registro de vacaciones activas (semanas + cambios) para detectar piso vacío y poder deshacerlas con 1 clic
         const prevVac = obtenerVacacionesActivasUsuario();
-        const cambiosAcumulados = prevVac ? [...prevVac.cambios, ...cambiosGuardados] : cambiosGuardados;
+        const cambiosAcumulados = prevVac && Array.isArray(prevVac.cambios) ? [...prevVac.cambios, ...cambiosGuardados] : cambiosGuardados;
+        const semanasAcumuladas = Array.from(new Set([
+            ...(prevVac && Array.isArray(prevVac.semanas) ? prevVac.semanas : []),
+            ...semanasVacacionesPendientes
+        ])).sort();
         operaciones.push({
             type: 'update',
             ref: doc(db, "grupos", idPisoActual),
@@ -4323,6 +4582,7 @@ document.getElementById('btnConfirmarVacaciones').addEventListener('click', asyn
                     desde: document.getElementById('vacacionesDesde').value,
                     hasta: document.getElementById('vacacionesHasta').value,
                     fecha: Date.now(),
+                    semanas: semanasAcumuladas,
                     cambios: cambiosAcumulados
                 }
             }
@@ -4333,17 +4593,27 @@ document.getElementById('btnConfirmarVacaciones').addEventListener('click', asyn
         await ejecutarBatchSeguro(operaciones);
         window.playRetroSound('powerup');
 
-        const resumenTexto = cambiosVacacionesPendientes
-            .map(c => `"${c.nombreZona}" (${formatearRangoSemana(c.tsOrigen)} ⇄ ${formatearRangoSemana(c.tsDestino)} con **${c.sustituto}**)`)
-            .join(', ');
+        if (cambiosGuardados.length > 0) {
+            const resumenTexto = cambiosGuardados
+                .map(c => `"${c.nombreZona}" (${formatearRangoSemana(c.tsOrigen)} ⇄ ${formatearRangoSemana(c.tsDestino)} con **${c.sustituto}**)`)
+                .join(', ');
 
-        await registrarActividad(
-            `🏖️ **${nombreUsuario}** activó Modo Vacaciones y reubicó ${cambiosVacacionesPendientes.length} tarea${cambiosVacacionesPendientes.length > 1 ? 's' : ''}: ${resumenTexto}.`,
-            "🏖️"
-        );
+            await registrarActividad(
+                `🏖️ **${nombreUsuario}** activó Modo Vacaciones y reubicó ${cambiosGuardados.length} tarea${cambiosGuardados.length > 1 ? 's' : ''}: ${resumenTexto}.`,
+                "🏖️"
+            );
+        } else {
+            await registrarActividad(
+                `🏖️ **${nombreUsuario}** registró sus vacaciones (${document.getElementById('vacacionesDesde').value} a ${document.getElementById('vacacionesHasta').value}).`,
+                "🏖️"
+            );
+        }
 
         cerrarOverlayConHistorial('modalVacacionesOverlay');
-        await window.mostrarAlerta("¡Vacaciones aplicadas!", `Se han reubicado tus ${cambiosVacacionesPendientes.length} tarea${cambiosVacacionesPendientes.length > 1 ? 's' : ''} automáticamente para después de tu vuelta. Puedes deshacerlo en cualquier momento desde el mismo botón.`);
+        const msgAlerta = cambiosGuardados.length > 0
+            ? `Se han reubicado tus ${cambiosGuardados.length} tarea${cambiosGuardados.length > 1 ? 's' : ''} automáticamente para después de tu vuelta. Puedes deshacerlo en cualquier momento desde el mismo botón.`
+            : `Tus vacaciones han quedado registradas. Si ningún compañero está en el piso esas semanas, quedarán automáticamente en blanco sin limpieza.`;
+        await window.mostrarAlerta("¡Vacaciones aplicadas!", msgAlerta);
     } catch (e) {
         console.error(e);
         await window.mostrarAlerta("Error", "No se pudieron aplicar los cambios de vacaciones.");

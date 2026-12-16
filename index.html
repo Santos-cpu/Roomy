@@ -13,7 +13,7 @@
     <!-- Preconexiones y precarga para acelerar la apertura inicial -->
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
-    <link rel="modulepreload" href="app.js?v=232">
+    <link rel="modulepreload" href="app.js?v=233">
 
     <!-- Fuentes Retro cargadas sin bloquear el primer render -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2278,8 +2278,23 @@
 
                 <div class="card">
                     <h4>📡 PRESENCIA EN EL PISO (WI-FI)</h4>
-                    <p style="font-size: 0.82em; color: var(--text-muted); margin-top: -6px; margin-bottom: 12px;">Estado en tiempo real detectado en la red del piso:</p>
+                    <div id="estadoIpWifiTablon" style="font-size: 0.78em; color: var(--text-muted); margin-top: -6px; margin-bottom: 8px;">Detección Wi-Fi: Sin configurar</div>
+                    <div style="display: flex; gap: 6px; margin-bottom: 14px;">
+                        <button type="button" id="btnGuardarIpWifi" class="btn-secundario" style="margin-bottom: 0; flex: 1; padding: 9px; font-size: 8.5px;">📡 REGISTRAR WI-FI ACTUAL</button>
+                        <button type="button" id="btnLimpiarIpsWifi" class="btn-secundario hidden" style="margin-bottom: 0; width: auto; padding: 9px 10px; font-size: 8.5px; color: var(--arcade-red);" title="Borrar Wi-Fis registrados">🗑️</button>
+                    </div>
+                    <p style="font-size: 0.82em; color: var(--text-muted); margin-top: 0; margin-bottom: 10px;">Estado en tiempo real detectado en la red del piso:</p>
                     <div id="listaPresenciaMaster" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
+
+                <!-- SEMANAS SIN NADIE EN EL PISO -->
+                <div class="card">
+                    <h4>🏖️ SEMANAS SIN NADIE EN EL PISO</h4>
+                    <p style="font-size: 0.82em; color: var(--text-muted); margin-top: -6px; margin-bottom: 12px;">Marca manualmente las semanas en las que no habrá nadie en el piso para dejarlas en blanco sin limpieza ni faltas (la rotación se reanuda al volver):</p>
+                    <label style="color: var(--text-muted); font-size: 0.8em; display: block; margin-bottom: 4px;">Semana a dejar en blanco:</label>
+                    <select id="masterSelectSemanaVacia" style="padding: 10px;"></select>
+                    <button type="button" id="btnMasterMarcarSemanaVacia" style="margin-bottom: 12px; background: var(--arcade-blue); color: #000;">🏖️ MARCAR SEMANA SIN LIMPIEZA</button>
+                    <div id="listaSemanasVaciasMaster" style="display: flex; flex-direction: column; gap: 8px;"></div>
                 </div>
 
                 <div class="card">
@@ -2336,12 +2351,7 @@
                             <img id="imgWifiQR" src="" style="width: 140px; height: 140px; display: block; margin: 0 auto;">
                             <p style="color: #000; font-size: 0.75em; font-weight: 700; margin: 6px 0 0 0;">ESCANEA PARA CONECTAR</p>
                         </div>
-                        <button type="button" id="btnCopiarWifi" class="btn-outline" style="margin-top: 16px; margin-bottom: 10px; padding: 10px;">COPIAR CLAVE</button>
-                        <div id="estadoIpWifiTablon" style="font-size: 0.76em; color: var(--text-muted); margin-bottom: 8px;">Detección Wi-Fi: Sin configurar</div>
-                        <div style="display: flex; gap: 6px;">
-                            <button type="button" id="btnGuardarIpWifi" class="btn-secundario" style="margin-bottom: 0; flex: 1; padding: 9px; font-size: 8.5px;">📡 REGISTRAR WI-FI ACTUAL</button>
-                            <button type="button" id="btnLimpiarIpsWifi" class="btn-secundario hidden" style="margin-bottom: 0; width: auto; padding: 9px 10px; font-size: 8.5px; color: var(--arcade-red);" title="Borrar Wi-Fis registrados">🗑️</button>
-                        </div>
+                        <button type="button" id="btnCopiarWifi" class="btn-outline" style="margin-top: 16px; margin-bottom: 0; padding: 10px;">COPIAR CLAVE</button>
                     </div>
 
                     <div class="info-block">
@@ -2523,6 +2533,6 @@
     <div id="toastContainer"></div>
 
     <!-- Chart.js se carga bajo demanda desde app.js al abrir Estadísticas -->
-    <script type="module" src="app.js?v=232"></script>
+    <script type="module" src="app.js?v=233"></script>
 </body>
 </html>
